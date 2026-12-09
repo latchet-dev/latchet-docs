@@ -1,4 +1,5 @@
-# Public CI for the documentation repository: site build, link checks, and prose lints.
+# CI of this mirror, which scripts/sync-mirrors.sh generates from
+# latchet-dev/latchet. It checks the documentation repository: site build, link checks, and prose lints.
 name: ci
 
 on:

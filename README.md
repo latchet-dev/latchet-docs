@@ -2,7 +2,9 @@
 
 The source of the [Latchet](https://github.com/latchet-dev/latchet) documentation
 site, <https://docs.latchet.dev>: guides, references and the protocol
-specification under [`docs/`](docs/). Report a mistake or send a fix here.
+specification under [`docs/`](docs/). This repository mirrors the `docs/` and
+`site/` directories of [latchet-dev/latchet](https://github.com/latchet-dev/latchet);
+report a mistake or send a fix there.
 
 Build the site with `scripts/site.sh` (Node.js 22 and Python 3); the result is
 in `target/site/`.
