@@ -1,23 +1,22 @@
-<!-- source-sha256: e8294d62501c293360b1a700cb8a4ac8d38599788b0a495d9481e456700aa9db -->
+<!-- source-sha256: 0e2c8fcefb226630f101821a67b6288fccc74829f613539ef1d3f3c27f24f9ec -->
 # Latchet
 
-Latchet 是给程序用的私有网络。程序引入 Latchet 的库，就能加入你的网络，访问其他机器上允许访问的服务。它以普通用户身份运行，不在公网开端口。流量端到端加密，密钥交换用抗量子的混合算法（X25519 加 ML-KEM-768），策略没允许的访问一律不通。
+给程序和机器用的私有网络，不在公网开任何端口。
 
 ## 开始
 
-- [在一台机器上试用](quickstart.md)：在自己电脑上跑一个控制服务器和两个节点。
-- [在程序里用 SDK](reference/install-sdk.md)：Rust、Go、Python、Node、Kotlin、Swift。
-- [在服务器上安装节点](operator/install.md)：Linux、macOS、Windows。
-- [运行自己的服务端](operator/server.md#run-a-server)：为你的网络运行控制服务器和中继。
-- 用 coding agent 接入？[把这份说明交给它](AGENT.md)。
+- [接入一台机器](operator/install.md)
+- [接入一个程序](quickstart.md) · [其他语言的 SDK](reference/install-sdk.md)
+- [用 coding agent 接入](AGENT.md)
 
 ## 常用操作
 
-- [让程序 A 访问程序 B](reference/policy-guide.md)
-- [给私网服务配域名](reference/recipe-split-domain.md)
+- [让一个程序访问另一个](reference/policy-guide.md)
+- [给私网服务起名字](reference/recipe-split-domain.md)
 - [用自己的反向代理把私网里的 TCP/UDP 服务开放到公网](reference/recipe-public-tcp-udp.md)
 - [在 Kubernetes 里运行](operator/kubernetes.md)
 - [排查问题](troubleshooting.md)
+- [不用托管服务，自己运行服务端](operator/server.md#run-a-server)
 
 ## 参考
 

@@ -1,0 +1,300 @@
+# Kubernetes operator
+
+`latchet-k8s-operator` turns standard Kubernetes `Service` objects into
+isolated Latchet proxy nodes. Each replica runs its own non-root proxy
+`Deployment` with its own in-memory Ed25519 identity, its own node name, and
+its own Latchet IP.
+
+Access rules still control every connection: the operator cannot edit network
+policy or approve access. On a tightened or empty-policy network, an
+administrator allows traffic to or from each service node with `node:<name>`
+rules on the control plane.
+
+## How credentials work
+
+* **Self-hosted server:** create one reusable ephemeral join key on the control
+  server and store it in a Kubernetes `Secret` inside the operator namespace:
+
+  ```sh
+  latchet-server --data /var/lib/latchet admin key create --reusable --ephemeral --tags k8s-svc
+  ```
+
+  Every proxy pod mounts that `Secret` read-only and joins with the fixed tags
+  of that key. Distinguish services in policy by `node:<name>`. Join-key
+  creation stays on the server's local admin socket.
+
+* **Hosted cloud:** set the API base URL to `https://<host>/api`. An owner
+  issues a `keys:create` token for one network with `key_ephemeral_only: true`,
+  `operator_namespace` set to the Service namespace and `operator_services`
+  listing the shared labels. Set `key_allowed_tags` to the tags that Services
+  can request with `latchet.dev/tags`. The operator mints a separate join key
+  for each replica.
+
+## Install with Helm
+
+### Hosted cloud
+
+Run the first line in Bash or zsh. Paste the owner's operator token and press
+Enter. Then run the remaining commands.
+
+```sh
+read -rs LATCHET_OPERATOR_TOKEN
+kubectl create namespace latchet-system
+printf '%s' "$LATCHET_OPERATOR_TOKEN" | kubectl -n latchet-system create secret generic latchet-operator-cloud-token \
+  --from-file=LATCHET_OPERATOR_TOKEN=/dev/stdin
+helm install latchet-operator oci://ghcr.io/latchet-dev/charts/latchet-operator \
+  --namespace latchet-system --set clusterName=prod \
+  --set cloud.enabled=true --set cloud.apiUrl=https://app.latchet.dev/api
+```
+
+### Self-hosted server
+
+After the first line, paste the reusable join key from above and press Enter.
+Then run the remaining commands.
+
+```sh
+read -rs LATCHET_JOIN
+kubectl create namespace latchet-system
+printf '%s' "$LATCHET_JOIN" | kubectl -n latchet-system create secret generic latchet-operator-join \
+  --from-file=LATCHET_JOIN=/dev/stdin
+helm install latchet-operator oci://ghcr.io/latchet-dev/charts/latchet-operator \
+  --namespace latchet-system \
+  --set clusterName=prod
+```
+
+Pin a release with `--version <version>`. Set `--set watchNamespace=<ns>` to
+limit RBAC to a single namespace instead of a cluster-wide `Service` watch.
+
+## 1. Publish a Service with an annotation
+
+Add `latchet.dev/expose: "true"` to any `ClusterIP` or `NodePort` Service. By
+default the node name is `<service>-<namespace>`; override it with
+`latchet.dev/node-name`.
+
+```yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: hello-web
+  namespace: default
+  annotations:
+    latchet.dev/expose: "true"
+spec:
+  type: ClusterIP
+  selector:
+    app: hello-web
+  ports:
+    - name: http
+      port: 80
+      targetPort: 80
+      protocol: TCP
+```
+
+Ready-to-apply manifest: `packaging/kubernetes/operator-examples/01-expose-service.yaml`.
+
+Deleting the Service or removing the annotation stops the proxy pod. Because
+the proxy runs with `--ephemeral` and a reusable ephemeral join key, it sends
+`logout` on termination and the control plane removes the node immediately. The
+operator keeps `latchet.dev/finalizer` on the Service until the proxy pod exits
+so no stale node remains in the network.
+
+## 2. Publish a Service as a LoadBalancer
+
+Set `type: LoadBalancer` and `loadBalancerClass: latchet.dev/lb`. Services with
+any other `loadBalancerClass` (or none) are ignored.
+
+```yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: hello-lb
+  namespace: default
+  annotations:
+    latchet.dev/node-name: "hello-lb"
+spec:
+  type: LoadBalancer
+  loadBalancerClass: latchet.dev/lb
+  selector:
+    app: hello-lb
+  ports:
+    - name: http
+      port: 80
+      targetPort: 80
+      protocol: TCP
+```
+
+Ready-to-apply manifest: `packaging/kubernetes/operator-examples/02-loadbalancer-service.yaml`.
+
+Once the proxy registers and receives its network map, it mirrors its public
+identity (never its private key) into a per-proxy status `ConfigMap`. The
+operator writes the assigned private DNS name and Latchet IP back to
+`status.loadBalancer.ingress`:
+
+```sh
+kubectl -n default get svc hello-lb -o jsonpath='{.status.loadBalancer.ingress}'
+```
+
+## 3. Reach a private Latchet node from pods in the cluster
+
+Create a selector-less `Service` with `latchet.dev/target` set to
+`<node>:<port>` (or `<node>` for 1:1 multi-port forwarding). If you manage
+the Service's `Endpoints` by hand, delete them when you want the operator
+to take over.
+
+```yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: private-db
+  namespace: default
+  annotations:
+    latchet.dev/target: "db:5432"
+    latchet.dev/allow-from: "app=backend"
+spec:
+  type: ClusterIP
+  ports:
+    - name: postgres
+      port: 5432
+      protocol: TCP
+```
+
+Ready-to-apply manifest: `packaging/kubernetes/operator-examples/03-egress-private-node.yaml`.
+
+For egress Services, the operator:
+
+1. Starts an isolated proxy Deployment that binds its forward listener to its
+   own pod IP (`LATCHET_FORWARD_BIND` from `status.podIP`, never `0.0.0.0`).
+   Low Service ports below `1024` are mapped to unprivileged container ports so
+   the pod stays non-root with all Linux capabilities dropped.
+2. Creates a `NetworkPolicy` allowing ingress to the proxy pod only from pods
+   in the Service's namespace (and matching `latchet.dev/allow-from` labels
+   when set) on the declared proxy ports.
+3. Points the Service's `Endpoints` at the proxy pod once it has a network map
+   and listens on every configured port. A UDP forward waits for its target
+   to appear in the map before listening.
+
+Allowed pods reach the remote private node through ordinary Kubernetes DNS
+(`private-db.default.svc.cluster.local:5432`) once network policy allows
+`node:private-db-default` to reach `db:5432`.
+
+## Annotations reference
+
+| Annotation | Applies to | Meaning |
+|---|---|---|
+| `latchet.dev/expose` | ClusterIP, NodePort | Set `"true"` to publish the Service into the Latchet network |
+| `latchet.dev/target` | Selector-less Service | Forward cluster traffic to `<node>:<port>` (or `<node>`) in the Latchet network |
+| `latchet.dev/node-name` | All modes | Override the default `<service>-<namespace>` Latchet node name |
+| `latchet.dev/proxy-protocol` | Expose, LoadBalancer | Set `"true"` to prepend PROXY protocol v2 headers on TCP targets |
+| `latchet.dev/allow-from` | Egress (`target`) | Comma-separated `key=value` pod labels allowed by the egress `NetworkPolicy` |
+| `latchet.dev/tags` | Hosted cloud mode | Comma-separated tags requested within the operator token's allowed scope (ignored in static join-secret mode) |
+| `latchet.dev/replicas` | All modes | Set `"1"` to `"8"`. Each pod uses its own key. Keep the annotation at "1" to retain the shared name and replica zero when scaling down. Omit it for a standalone node. |
+
+## Security model
+
+* **Replica isolation:** each replica gets its own proxy Deployment, its
+  own ephemeral in-memory Ed25519 key (never written to disk or Secrets), its
+  own `ServiceAccount`, and a `Role` restricted by `resourceNames` to its own
+  non-secret status `ConfigMap`.
+* **Least-privilege operator RBAC:** self-hosted Service and Connector management
+  needs no Secret access. Admission can get only `latchet-sidecar-join` in
+  the application namespace. The operator never holds `pods/exec`.
+* **Default-deny ingress on expose proxies:** expose and LoadBalancer proxies
+  receive a deny-all ingress `NetworkPolicy` because they only dial outbound.
+
+## Run several replicas behind one name
+
+Set a node name and a replica count from 1 to 8 on the Service:
+
+```yaml
+metadata:
+  annotations:
+    latchet.dev/expose: "true"
+    latchet.dev/node-name: "web"
+    latchet.dev/replicas: "3"
+```
+
+The operator starts `web-0`, `web-1` and `web-2`, each with its own key.
+Callers connect to `web.<suffix>`. Each new connection goes to a replica that
+is online and allowed, so stopping one replica does not break new
+connections. `latchet status --json` on the caller shows the last choice under
+`replicas`.
+
+The name `web` must point at the replicas:
+
+* **Hosted cloud:** list `web` in the operator token's `operator_services`.
+  New replicas take the name automatically.
+* **Self-hosted server:** If only these replicas use the `svc-web` tag,
+  bind the name to that tag. New pods keep the binding after a restart.
+
+  ```sh
+  latchet-server --data /var/lib/latchet admin name add web.latchet.internal --tag svc-web
+  ```
+
+  If other services share the key, replace `--tag svc-web` with
+  `--node web-0 --node web-1 --node web-2`. After a pod restarts, run
+  `latchet-server --data /var/lib/latchet admin name remove web.latchet.internal`
+  before adding the node binding again. In a locked network, a signed policy
+  destination `tag:svc-web` does the binding.
+
+If a single node already uses the name `web`, the operator leaves it alone.
+Stop publishing that Service first, or publish the replicas under a new name
+and move callers over. To scale down to one, set `"1"` rather than removing
+the annotation, so the name stays.
+
+## Add Latchet to a Pod as a sidecar
+
+This needs Kubernetes 1.30 or later and a self-hosted server. Choose one
+application namespace. Anyone who can create Pods in it can use its join key,
+so create a separate key with only the tags these Pods need:
+
+```sh
+latchet-server --data /var/lib/latchet admin key create --reusable --ephemeral --tags k8s-sidecar
+```
+
+Run the next line, paste the new key and press Enter. Then run the remaining commands.
+
+```sh
+read -rs LATCHET_SIDECAR_JOIN
+printf '%s' "$LATCHET_SIDECAR_JOIN" | kubectl -n default create secret generic latchet-sidecar-join --from-file=LATCHET_JOIN=/dev/stdin
+helm upgrade latchet-operator oci://ghcr.io/latchet-dev/charts/latchet-operator -n latchet-system --reuse-values --set injection.namespace=default
+kubectl apply -f packaging/kubernetes/operator-examples/04-sidecar.yaml
+```
+
+New Pods with `latchet.dev/inject: "true"` get a `latchet` container:
+
+* `latchet.dev/publish: "80"` publishes port 80 on the node `pod-<pod>-<namespace>`.
+* `latchet.dev/forward: "15432=k8s-a:15432"` lets the app reach `k8s-a:15432`
+  at `127.0.0.1:15432`.
+
+Each connection still needs an allow rule in admin policy.
+
+If the operator is down, Pods are still created, without the sidecar. When it
+comes back it adds an `InjectionSkipped` event to those Pods; recreate them to
+add the sidecar. Pods are also created without the sidecar, with the same
+event, when the namespace has a ResourceQuota or LimitRange or the Pod sets
+Pod-level resources, because the extra container could stop the Pod from
+starting. Use a Service with `latchet.dev/expose` there instead.
+
+## Offer cluster networks with a Connector
+
+A Connector runs a router node that offers IPv4 ranges the cluster can reach,
+such as the Service range, to the private network. It joins with the
+operator's join key, so it needs a self-hosted server:
+
+```sh
+helm upgrade latchet-operator oci://ghcr.io/latchet-dev/charts/latchet-operator -n latchet-system --reuse-values --set connectors.enabled=true
+kubectl apply -f packaging/kubernetes/operator-examples/05-connector.yaml
+```
+
+The example offers `10.43.0.0/16` as the node `cluster-router`. Nothing is
+reachable until an administrator approves a route. This entry in the server
+policy's `routes` lets `k8s-a` reach one Service on port 80:
+
+```json
+{"name":"web","via":"node:cluster-router","targets":["10.43.1.10/32"],"ports":["tcp:80"],"src":["node:k8s-a"]}
+```
+
+The router only forwards to addresses inside its offer, even if a route
+covers more. Delete the Connector to remove the router; remove its routes from
+policy as well. When upgrading an existing release, apply the chart's
+`crds/connectors.yaml` first.

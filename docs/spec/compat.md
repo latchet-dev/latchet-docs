@@ -1,7 +1,7 @@
 # Protocol version
 
 Every node, control plane and relay speaks exactly one wire protocol version.
-This document is version **1**. Two sides of different versions do not talk to
+This document is version **2**. Two sides of different versions do not talk to
 each other: the control plane rejects the node at `register` with an error that
 says which side to upgrade to which release.
 
@@ -20,11 +20,20 @@ Rules:
 
 * Each side offers exactly the ALPN of its transport. A client that offers only
   other names is rejected by TLS.
-* TLS completes when a client offers no ALPN at all; the server then closes the
-  connection without sending a frame, and a client whose server selected no
-  ALPN closes it without sending a frame.
-* The ALPN names identify the framing, not the protocol version, so they stay
-  the same in every protocol version.
+* TLS completes when a client offers no ALPN at all. The server then closes the
+  connection without sending a frame.
+* A client whose server selected no ALPN also closes the connection without
+  sending a frame.
+* The ALPN of the control channel (`latchet-ctl/1`) identifies the framing, not
+  the protocol version, and stays the same in every protocol version: the
+  version is checked in `register` (section 2).
+* A later major version that changes the wire format of the peer session or of
+  the relay TCP fallback may offer a new ALPN name (`latchet/2`,
+  `latchet-relay/2`) next to the old one, so the two sides settle the format in
+  the TLS handshake. A node that only speaks the older format keeps offering the
+  old names and is served in the older format. The UDP relay has no ALPN: a
+  change to its format is a new message type number, and a relay drops the types
+  it does not know.
 
 ## 2. Version check
 
@@ -38,8 +47,8 @@ control connection ([Control channel](control.md) section 5):
 * Unless `protocol` equals the server's version, the server answers
   `version_unsupported` and closes the connection.
 * `message` names both releases and their protocol versions. The control
-  plane's release carries its build (`Latchet 0.1.0 (build 1a2b3c4d,
-  protocol 1)`) so that two builds of one version can be told apart. `hint`
+  plane's release carries its build (`Latchet 0.2.0 (build 1a2b3c4d,
+  protocol 2)`) so that two builds of one version can be told apart. `hint`
   names the side to upgrade, the release to upgrade it to, and where the steps
   are; for a node it also gives the install command:
 
@@ -56,8 +65,13 @@ The node's `version` string is repeated only when it is 1 to 64 printable ASCII
 characters (`0x21..0x7E`); otherwise the message says `an unknown Latchet
 release`.
 
+How long a hosted service keeps supporting an older version is on [What is
+stable](../stability.md). A node on a version that is about to be dropped learns
+it ahead of time from the `notice` in the `register` result ([Control
+channel](control.md) section 6.1).
+
 The following stay the same in every protocol version, so that two sides of
-different versions always reach this answer: TLS 1.3 with the ALPN of section 1,
+different versions always reach this answer: TLS 1.3 with the control channel's ALPN of section 1,
 the frame format, the request and error response envelopes ([Control
 channel](control.md) sections 2 and 3), the `register` method name, its
 `protocol` and `version` members, and the `version_unsupported` code.
@@ -73,7 +87,14 @@ with its control plane.
 ## 4. Optional content
 
 The wire protocol has no capability negotiation. Every member and method in
-this specification is part of version 1, and every implementation of version 1
-implements all of them. Members marked optional are omitted when they have no
-value (for example `names` when no custom name is visible to the receiver), not
-because the receiver might not understand them.
+this specification is part of version 2. Members marked optional are omitted
+when they have no value (for example `names` when no custom name is visible to
+the receiver), not because the receiver might not understand them.
+
+Additive client-to-server methods and server push events added within version 2
+(see `request_access`, `list_access_requests`, and `access_request_update` in
+[Control channel](control.md) section 7.5, and `set_peer_relay`, `report_paths`, `peer_relay_wake`, `peer_relays`,
+and `peer_relay_punch` in [Peer relay](peer-relay.md) section 5 and section 11)
+degrade without breaking the connection: an older server answers an unknown
+method with `unknown_method` and keeps the connection open, and an older node
+ignores an unknown event name.

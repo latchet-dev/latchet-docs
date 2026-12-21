@@ -6,10 +6,14 @@ inside the network.
 
 ## 1. Install the SDK
 
-Install the Node.js SDK per [Installing an SDK](install-sdk.md).
+```sh
+npm install latchet
+```
 
-Add it to `dependencies` in `package.json`. The join key stays in the
-environment (`LATCHET_JOIN`); it is not part of the repository.
+Node.js 22 or newer is required; see [Installing an SDK](install-sdk.md) for
+offline archives or building from source. Keep the join key in the environment
+(`LATCHET_JOIN`), not in the repository. Add `latchet-state/` to `.gitignore`
+so the node key is never committed.
 
 ## 2. Start the node next to the server
 
@@ -55,16 +59,20 @@ open; for any other request it throws, and `caller()` returns `null`.
 
 ## 3. Run it
 
-Inject `LATCHET_JOIN` into the service process, then start it:
+Create a join key under **Join keys** in the panel (https://app.latchet.dev),
+set it as `LATCHET_JOIN` for the service process, then start the server:
 
 ```sh
 node server.js
 ```
 
-Do not start the process twice (a cluster worker, a watcher, `nodemon`): each
-process would join as a separate node. One process, one node.
+Run one process with this configuration. If several workers each start a node,
+give each worker its own state directory and node name.
 
 ## 4. Prove it
+
+Approve a policy rule under **Access** in the panel allowing the calling peer to
+reach `api` on `tcp:8000`, then test from that peer:
 
 ```sh
 latchet doctor --json --connect api:8000

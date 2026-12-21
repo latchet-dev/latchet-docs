@@ -7,7 +7,7 @@ Download prebuilt installers and SDK packages from `DOWNLOAD_URL` or build
 from source. Published Rust crates (`latchet-proto`, `latchet-sys`,
 `latchet-audit`, `latchet-policy`, `latchet-tun`, `latchet-core`, `latchet`,
 `latchet-control`, and `latchet-ffi` on crates.io) and `latchet` packages on
-PyPI and npm ship alongside `v0.1.0`.
+PyPI and npm ship alongside `v0.2.3`.
 
 | Constant | Value | Used for |
 |---|---|---|
@@ -23,9 +23,11 @@ PyPI and npm ship alongside `v0.1.0`.
 | `REPO_DOCS` | https://github.com/latchet-dev/latchet-docs | Documentation, a mirror generated from `REPO_LATCHET` |
 | `REPO_SKILLS` | https://github.com/latchet-dev/latchet-skills | Agent kit, a mirror generated from `REPO_LATCHET` |
 | `CONTAINER_IMAGE` | ghcr.io/latchet-dev/latchet | Official container image |
+| `OPERATOR_IMAGE` | ghcr.io/latchet-dev/latchet-operator | Kubernetes operator container image |
 | `SERVER_IMAGE` | ghcr.io/latchet-dev/latchet-server | Control server container image |
 | `RELAY_IMAGE` | ghcr.io/latchet-dev/latchet-relay | Standalone relay container image |
 | `HELM_CHART_OCI` | oci://ghcr.io/latchet-dev/charts/latchet | Official Helm chart OCI reference |
+| `OPERATOR_HELM_CHART_OCI` | oci://ghcr.io/latchet-dev/charts/latchet-operator | Official Kubernetes operator Helm chart OCI reference |
 | `DOMAIN_SUFFIX` | latchet.internal | Suffix of node names inside a network |
 | `DOWNLOAD_URL` | https://get.latchet.dev | Release download and installer site base URL |
 | `LOGIN_URL` | https://app.latchet.dev | Sign-in site of the hosted service; `latchet login` uses it unless `--server` or `LOGIN_SERVER_ENV` says otherwise |
@@ -39,14 +41,17 @@ PyPI and npm ship alongside `v0.1.0`.
 | `ALPN` | latchet/1 | QUIC application protocol name |
 | `CONTROL_ALPN` | latchet-ctl/1 | ALPN of the version 2 control channel |
 | `RELAY_ALPN` | latchet-relay/1 | ALPN of the version 2 TCP relay fallback |
-| `PROTOCOL_VERSION` | 1 | Wire protocol version |
+| `PROTOCOL_VERSION` | 2 | Wire protocol version |
 | `DEFAULT_CONTROL_PORT` | 7300 | Control plane TCP port |
 | `DEFAULT_RELAY_PORT` | 7301 | Relay UDP and TCP port |
-| `OVERLAY_IPV4_CIDR` | 100.64.0.0/10 | Address range for TUN mode and hosts entries |
-| `RELAY_ROUTE_IPV4_CIDR` | 100.127.0.0/24 | Reserved: the hop address of each relay in TUN traceroute replies; never assigned to a node |
-| `MAPPED_IPV4_CIDR` | 100.127.128.0/17 | Reserved: local-only addresses of TUN mode (names the resolver maps onto routes, connection identities, the resolver); never assigned to a node. Nothing Latchet installs uses 198.18.0.0/15, which proxy tools use for fake addresses |
-| `DNS_OVERLAY_ADDR` | 100.127.255.53 | Reserved: the local resolver of TUN mode; never assigned to a node |
-| `LOCAL_PROXY_PLACEHOLDER_ADDR` | 100.127.255.254 | Reserved: the DNS answer of `--local-proxy` for a private name when TUN mode is off; nothing routes to it, never assigned to a node |
+| `RELAY_ROUTE_IPV4_CIDR` | 100.127.0.0/24 | The hop address of each relay in TUN traceroute replies, in the default local block |
+| `MAPPED_IPV4_CIDR` | 100.127.128.0/17 | Local-only addresses of TUN mode (names the resolver maps onto routes, connection identities, the resolver). In the default local block. Proxy tools use 198.18.0.0/15 for fake addresses, so TUN mode takes 198.19.0.0/16 or 198.18.0.0/16 only when nothing on the host uses it |
+| `LOCAL_BLOCK_CANDIDATES` | 100.127.0.0/16, 198.19.0.0/16, 198.18.0.0/16, 10.213.0.0/16 | Blocks TUN mode can take its local-only IPv4 addresses from, in order; a node takes the first one nothing on the host uses and keeps it |
+| `FAKE_IP_PROBE_NAME` | example.com | Public name TUN mode looks up through the system resolver; an answer in 198.18.0.0/15 means the DNS server hands out fake-ip addresses, and the blocks there are not used |
+| `LOCAL_BLOCK_SELF_HOST` | .1.1 | Host part of the TUN adapter address inside the chosen block |
+| `LOCAL_RESERVED_IPV6_CIDR` | fd81:a0f3:8d5a::/48 | Unique local IPv6 prefix kept for TUN mode's local-only use |
+| `DNS_OVERLAY_ADDR` | 100.127.255.53 | The local resolver of TUN mode, in the default local block |
+| `LOCAL_PROXY_PLACEHOLDER_ADDR` | 100.127.255.254 | Reserved: the DNS answer of `--local-proxy` for a private DNS name when TUN mode is off; nothing routes to it |
 | `RELAY_AUTH_CONTEXT` | latchet-relay-auth | Signature context for relay authentication |
 | `NODE_KEY_FILE` | node.key | Node private key file name |
 | `STATE_FILE` | state.json | Node state file name |

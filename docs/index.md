@@ -1,18 +1,12 @@
 # Latchet
 
-Latchet is a private network for programs. A program that uses the Latchet
-library joins your network and can reach the services you allow on other
-machines. It runs as a normal user and opens no port to the internet.
-Traffic is end-to-end encrypted with a post-quantum hybrid key exchange
-(X25519 plus ML-KEM-768), and nothing is reachable until a policy allows it.
+A private network for your programs and machines, with no ports open to the internet.
 
 ## Get started
 
-- [Try it on one machine](quickstart.md): a control server and two nodes on your computer.
-- [Add the SDK to a program](reference/install-sdk.md): Rust, Go, Python, Node, Kotlin and Swift.
-- [Install a node on a server](operator/install.md): Linux, macOS and Windows.
-- [Run your own server](operator/server.md#run-a-server): the control server and relay for your network.
-- Working with a coding agent? [Give it this guide](AGENT.md).
+- [Connect a machine](operator/install.md)
+- [Connect a program](quickstart.md) · [SDKs for other languages](reference/install-sdk.md)
+- [Set up with a coding agent](AGENT.md)
 
 ## Common tasks
 
@@ -21,6 +15,7 @@ Traffic is end-to-end encrypted with a post-quantum hybrid key exchange
 - [Put a private TCP or UDP service behind your own public reverse proxy](reference/recipe-public-tcp-udp.md)
 - [Run in Kubernetes](operator/kubernetes.md)
 - [Fix a problem](troubleshooting.md)
+- [Run your own server](operator/server.md#run-a-server) instead of the hosted one
 
 ## Reference
 

@@ -1,26 +1,26 @@
-<!-- source-sha256: 54e2230d35d1adf1c8dbef97d12604afa8f333e671a5d6f931b49dbe80c158fe -->
+<!-- source-sha256: 4f3f8e626ecfca41f3f7a81f7c54d23e848228075317cfa0e0250162e4971834 -->
 # 在浏览器、curl 和 git 里使用私有域名
 
-节点会在本机开一个小代理。把浏览器、`curl`、`git`，或者其他支持代理设置的程序指向它，就能直接用私有域名访问私网里的服务，看到的是服务自己的证书。不用虚拟网卡，也不改系统 DNS。
-
-私有域名由 Latchet 转发，其他地址由本机直接连，所以代理可以一直开着，不影响别的访问。
+节点可以在本机开一个小代理，浏览器就能直接用私有域名访问服务，看到的是服务自己的证书。不用虚拟网卡，也不改系统 DNS。
 
 ```sh
 latchet set local-proxy on
-eval "$(latchet local-proxy --env)"
-curl https://wiki.example.com/
 ```
 
-Latchet 不会改系统的代理设置。要改的话，你自己改，或者让 coding agent 问过你再改（见 [agent 指南](../reference/browser-access.md)）。
+私有域名由 Latchet 转发，其他地址由本机直接连，所以代理可以一直开着。
+
+在非 root、非临时节点上打开后，Latchet 还会把系统自动代理配置（PAC）指向 `http://127.0.0.1:7378/latchet/proxy.pac`。如果本机已经有自己的系统代理或 PAC，Latchet 不会覆盖，只打印一句话告诉你可以怎么加。关掉 `local-proxy`、停止节点或卸载时，会还原之前的设置。守护进程停止期间，浏览器直连。
+
+用 Clash、Surge 这类代理软件的话，可以由你或 coding agent 往规则里加 Latchet（见 [agent 指南](../reference/browser-access.md)）。
 
 ## 启动代理
 
-在运行中的节点上，用 `latchet set local-proxy on` 打开。这个设置会保存下来，下次启动仍然有效。设置它会让守护进程在自己的进程内重新启动节点，需要几秒钟，节点身份不变。也可以在启动时用命令行参数、环境变量或配置文件；启动时声明的设置优先于 `latchet set`。默认地址是 `127.0.0.1:7378`。
+在运行中的节点上，用 `latchet set local-proxy on` 打开。这个设置会保存下来，下次启动仍然有效。设置它会重新启动节点，需要几秒钟，节点身份不变。也可以在启动时用命令行参数、环境变量或配置文件；启动时声明的设置优先于 `latchet set`。默认地址是 `127.0.0.1:7378`。
 
 ```sh
-latchet set local-proxy on                   # 127.0.0.1:7378
+latchet set local-proxy on                   # 127.0.0.1:7378（简写：latchet local-proxy on）
 latchet set local-proxy 127.0.0.1:9000       # 换一个端口
-latchet set local-proxy off                  # 关掉
+latchet set local-proxy off                  # 关掉（简写：latchet local-proxy off）
 latchet up --local-proxy                     # 127.0.0.1:7378
 latchet up --local-proxy=127.0.0.1:9000      # 换一个端口
 LATCHET_LOCAL_PROXY=on latchet up            # 同上，用环境变量
@@ -32,15 +32,19 @@ LATCHET_LOCAL_PROXY=on latchet up            # 同上，用环境变量
 
 **本机上的任何程序都能用这个代理。** 和 TUN 模式一样，本机的程序能访问这个节点能访问的一切。只在你信任的机器上开，并给节点配一份只放行本机所需的策略。
 
-## 命令行程序
+## 命令行程序（可选）
 
-`latchet local-proxy --env` 会打印一组环境变量，`curl`、`git`、`npm`、`pip` 等大多数命令行程序都会读这些变量。变量里的地址就是代理实际监听的地址。
+浏览器读系统自动代理配置，而 `curl`、`git`、`npm`、`pip` 等大多数命令行程序读代理环境变量。Latchet 不会改你的 shell 配置文件。需要让当前终端走本机代理时，运行 `latchet local-proxy --env`，里面的地址就是代理实际监听的地址。
 
 ```sh
 eval "$(latchet local-proxy --env)"
 ```
 
-想一直生效，就把这一行加到 shell 的启动文件里（`~/.zshrc`、`~/.bashrc`）。
+想加到 shell 启动文件（`~/.zshrc`、`~/.bashrc`）里，同时避免 Latchet 停止时打开终端报错，可以写成：
+
+```sh
+eval "$(latchet local-proxy --env 2>/dev/null || true)"
+```
 
 打印出来的有 `HTTP_PROXY`、`HTTPS_PROXY`、`ALL_PROXY`（SOCKS5，域名由代理解析）和 `NO_PROXY=localhost,127.0.0.1`，每个还有一份小写的，因为有的程序只读小写。脚本里要取值，用 `latchet local-proxy --env --json`。
 
@@ -48,6 +52,12 @@ Windows 上打印的是 PowerShell 语句：
 
 ```powershell
 latchet local-proxy --env | Invoke-Expression
+```
+
+放进 PowerShell profile 时同样可以忽略未启动时的报错：
+
+```powershell
+if ($lines = latchet local-proxy --env 2>$null) { $lines | Invoke-Expression }
 ```
 
 试一下，一个私有域名，一个公网地址：
@@ -60,9 +70,18 @@ git clone https://git.example.org/team/project.git
 
 ## 浏览器和系统
 
-在系统设置或浏览器自己的代理设置里填代理。最省事的是手动代理：HTTP 和 HTTPS 代理都填 `127.0.0.1`，端口填 `7378`。这样公网网站也会经过这个代理，由本机用本机的 DNS 直接连出去。
+在用户模式（`--user` / `-User` 安装，或由非 root 普通用户直接启动的非临时节点）下启动 `local-proxy` 时，只要本机没有其他系统代理、PAC 或 WPAD，Latchet 会自动把自动代理 URL 设为 `http://127.0.0.1:7378/latchet/proxy.pac`（或你指定的端口）：
 
-不想让公网流量经过代理，就把自动代理配置指向 PAC 脚本。脚本只把私有域名交给代理，其余的让浏览器直连。
+- **Windows 与 Linux（GNOME / KDE）**：只修改当前用户的自动代理设置，不需要管理员权限。
+- **macOS**：通过 `networksetup` 为已启用的网络服务设置自动代理 URL（常规 macOS 管理员账户不用 `sudo` 就能设置；受限账户下代理仍正常运行，并打印手动配置说明）。注意 macOS 的网络服务代理是整机配置，生效期间会作用于**本机所有本地用户**。
+
+改写前原设置会先记在 `<状态目录>/system-proxy.json` 里，关闭 `local-proxy`、停止节点或卸载时按原样还原；如果还原失败，备份文件会保留，并打印一行可执行的手动恢复命令。守护进程停止时，浏览器对无法连上的本机代理会回落直连。如果系统里已经有其他代理、PAC 或 WPAD，Latchet 不会覆盖，只打印一行说明。
+
+系统级服务（Linux `systemd`、macOS `launchd`、Windows `SYSTEM` 计划任务）、`root`/`sudo` 运行以及 `--ephemeral` 临时节点**一律不改系统代理设置**，只打印一行带 PAC 地址的手动配置说明。
+
+在无桌面环境的 Linux、其他桌面环境，或自带代理设置的浏览器（如 Firefox）里，也可以手动配置 PAC URL 或手动代理。最省事的手动代理是 HTTP 和 HTTPS 代理都填 `127.0.0.1`，端口填 `7378`；这样公网网站也会经过这个代理，由本机用本机的 DNS 直接连出去。
+
+如果要手动把自动代理配置指向 PAC 脚本（只把私有域名交给代理，其余直连）：
 
 macOS（服务名用 `networksetup -listallnetworkservices` 列出来的）：
 
@@ -98,8 +117,7 @@ Firefox 有自己的代理设置：在「设置 → 网络设置」里选「自�
 - 你能看到的节点，写短名（`db`）或完整域名（`db.<网络后缀>`）；
 - 网络后缀下的其他域名（不是节点的，网络会拒绝）；
 - 网络里配的自定义域名（`wiki.example.com`）；
-- 你有权使用的路由里的域名和网段；
-- 各节点的 Latchet IP。
+- 你有权使用的路由里的域名和网段。
 
 其余的都由本机直接连，用本机自己的 DNS 和网络，和没设代理时一样。私有域名不会拿去问公网 DNS。
 
@@ -126,7 +144,7 @@ latchet local-proxy --json
 
 ### 端口上的规则文件
 
-运行 `latchet local-proxy` 可以看到各个地址，脚本里用 `latchet local-proxy --json`。规则文件按当前的 network map 生成，新加的节点或域名下次拉取就会出现。
+运行 `latchet local-proxy` 可以看到各个地址，脚本里用 `latchet local-proxy --json`。规则文件反映网络的最新状态，新加的节点或域名下次拉取就会出现。
 
 | 路径 | 用途 |
 |---|---|
@@ -143,7 +161,7 @@ latchet local-proxy --json
 
 只有请求的 `Host` 头是监听地址（`127.0.0.1:7378` 或 `localhost:7378`）时才返回这些文件，所以网页没法借一个指向你本机的域名读到它们。
 
-同一个地址的 UDP 端口也回答这些域名的 DNS。开了 TUN 模式并带 `--dns` 时，回答的是 TUN 模式用的映射地址。没开 TUN 时回答 `100.127.255.254`，这个地址没有任何路由，直接按地址连它什么也连不上，私网只能经代理、用私有域名访问。Windows 上代理和规则文件可用，没有这个 DNS。
+同一个地址的 UDP 端口也回答这些域名的 DNS。开了 TUN 模式并带 `--dns` 时，回答的是 TUN 模式给这个名字分的本机地址。没开 TUN 时回答 `100.127.255.254`，这个地址没有任何路由，直接按地址连它什么也连不上，私网只能经代理、用私有域名访问。
 
 ### 在 Clash、Mihomo、sing-box、Surge 里使用
 
@@ -242,4 +260,4 @@ DNS 部分，把 `http://127.0.0.1:7378/latchet/dns/surge.conf` 里的内容复�
 
 代理软件开了自己的 TUN 模式，就会接管所有流量，包括 Latchet 连其他节点用的 UDP。直连路径会因此失败，只剩中继。上面每段配置的第一条规则（`PROCESS-NAME,latchet,DIRECT`，sing-box 里是 `process_name`）让 Latchet 进程绕开代理软件。Windows 上这个进程叫 `latchet.exe`。如果默认路由被别的程序的隧道占了，`latchet doctor` 会提醒你。
 
-如果同时开了 Latchet 自己的 TUN 模式，代理软件的 TUN 路由就不能包含 Latchet 要路由的地址：各节点的 Latchet IP，和 Latchet 保留的 `100.127.0.0/16`。上面的规则列出了各节点的地址，把这些地址交给 Latchet 代理的规则就已经覆盖了它们；`100.127.0.0/16` 要另外排除。
+如果同时开了 Latchet 自己的 TUN 模式，代理软件的 TUN 路由就不能包含 Latchet 用的本机地址段。`latchet status` 里的 `tun.local_block` 就是它（例如 `100.127.0.0/16`）。上面的规则只列名字和路由网段，不列节点地址，所以不会覆盖这个地址段，要在代理软件里另外排除。

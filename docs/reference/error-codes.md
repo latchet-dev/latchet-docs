@@ -19,7 +19,7 @@ for wire encoding and numeric mappings, see [Error codes](../spec/errors.md).
 | `unauthorized` | This key is not allowed to perform that operation. | Register this node with a valid join key, or issue administration calls on the control host. |
 | `forbidden` | The network does not allow that operation for this node. | Ask an administrator to extend the network policy for this node. |
 | `not_found` | The requested object was not found. | Check the name or id and retry. |
-| `name_taken` | That name is already used by another node. | Pick another name that is not in use. |
+| `name_taken` | That name is already used by another node in a locked network, or all numbered suffixes are taken. | Pick another name that is not in use. |
 | `version_unsupported` | The two sides speak different protocol versions. | Upgrade the side that runs the older release so both run the same release. |
 | `frame_too_large` | A frame exceeded the maximum frame size. | Reduce the size of the payload to stay within the protocol limit. |
 | `rate_limited` | Too many requests were sent. | Wait a moment and retry; the client backs off automatically. |
@@ -37,6 +37,7 @@ for wire encoding and numeric mappings, see [Error codes](../spec/errors.md).
 | `join_secret_exhausted` | The join key has no uses left. | Ask an administrator for a new join key. |
 | `node_expired` | This node has expired. | Join again with a fresh join key. |
 | `node_removed` | This node was removed from the network. | Ask an administrator to re-admit the node, then join with a fresh join key. |
+| `node_limit` | This network has reached its node limit. | Remove nodes you no longer use, or ask the network's operator to raise the limit. |
 | `invalid_join_token` | The join key is not valid. | Supply the full join key with its `latchet1.` or `latchet1_` prefix intact. |
 | `server_key_changed` | The server presented a key this node does not trust after key rotation. | Obtain a new join key carrying the current server key and rejoin. |
 | `discovery_unreachable` | The discovery document for the short join key could not be downloaded. | Check that the domain serves `/.well-known/latchet-join` over HTTPS, or use a full join key. |
@@ -47,9 +48,9 @@ for wire encoding and numeric mappings, see [Error codes](../spec/errors.md).
 | `invalid_name` | The name does not follow the naming rules. | Use 1 to 63 lowercase letters, digits, or hyphens with no leading or trailing hyphen. |
 | `permission_denied` | The operation is not permitted on the local system. | Check filesystem ownership and permissions on the state directory. |
 | `state_corrupt` | Saved local state is unreadable or inconsistent. | Restore local state from backup or rejoin with a fresh join key. |
-| `state_old` | Saved node state was written by an older release of Latchet, which this one cannot read. | Remove this node with `latchet-server admin node remove`, move the state directory away, then join again with a new join key. |
+| `state_old` | Saved node state was written by an older release of Latchet, which this one cannot read. | Remove this node in the panel or with `latchet-server admin node remove`, move the state directory away, then join again with `latchet login` or a new join key. |
 | `delegation_denied` | This node may not mint join keys. | Obtain a delegable join key or create join keys on the administration side. |
-| `delegation_tag_denied` | The requested tags are outside the delegation scope. | Mint a non-empty subset of the tags permitted by the parent delegation scope. |
+| `delegation_tag_denied` | The requested tags are outside the delegation scope. | Have the orchestrator request a non-empty subset of the tags permitted by the parent delegation scope. |
 | `delegation_ttl_denied` | The requested lifetime exceeds the delegation limit. | Request a lifetime within the maximum allowed by the parent delegation scope. |
 | `delegation_limit` | This node already holds the maximum number of child nodes. | Wait for a child node to expire or raise the delegation child limit. |
 
@@ -57,7 +58,7 @@ for wire encoding and numeric mappings, see [Error codes](../spec/errors.md).
 
 | Code | Meaning | Action |
 |---|---|---|
-| `policy_denied` | The policy does not allow this access. | Ask an administrator to permit this source, destination, and port in policy. |
+| `policy_denied` | The policy does not allow this access. | Run `latchet request <node>:<port> --reason "..."` to ask an administrator for access, or allow this access in policy. |
 | `ambiguous_route` | More than one route reaches this destination. | Select a specific router explicitly or narrow overlapping route targets. |
 | `port_not_published` | The destination does not publish that port. | Publish that port on the destination node and retry. |
 | `service_unavailable` | The destination publishes that port, but its local service is unreachable. | Start the local service behind the published port and retry. |
@@ -70,7 +71,7 @@ for wire encoding and numeric mappings, see [Error codes](../spec/errors.md).
 | `ticket_expired` | The relay ticket has expired. | Refresh the network map and re-authenticate with the relay. |
 | `control_unavailable` | The control plane is unreachable. | Check the server endpoint address and outbound TCP connectivity. |
 | `tls_invalid` | The peer certificate does not match the expected public key. | Verify the pinned server, peer, or relay key against the network identity. |
-| `address_invalid` | A reported node address is not usable. | Provide a valid unicast IPv4 endpoint with a non-zero port. |
+| `address_invalid` | A reported node address is not usable. | Provide a valid unicast endpoint with a non-zero port. |
 | `service_invalid` | A published service is malformed or duplicated. | Publish distinct TCP or UDP ports in `1..65535` without duplicates. |
 | `timeout` | The operation timed out. | Check connectivity and retry with a suitable deadline. |
 | `cancelled` | The operation was cancelled. | Retry the operation if still needed. |
@@ -80,7 +81,7 @@ for wire encoding and numeric mappings, see [Error codes](../spec/errors.md).
 | Code | Meaning | Action |
 |---|---|---|
 | `invalid_policy` | The policy document is invalid. | Correct the reported rule, route, selector, or port and resubmit. |
-| `policy_test_failed` | A policy self test failed. | Adjust the rules or self test expectations so every test passes. |
+| `policy_test_failed` | A policy self test failed. | Review the failed case and correct the draft rules. |
 | `invalid_endpoint` | A public endpoint declaration is invalid. | Check the gateway, target, port, and CIDR list. |
 | `endpoint_conflict` | A public ingress conflicts with another ingress or gateway port. | Choose a distinct ingress name, gateway, or listen port. |
 | `policy_modified` | The active policy document failed its stored integrity check. | Restore a verified policy proposal; the stored policy must only change via apply. |

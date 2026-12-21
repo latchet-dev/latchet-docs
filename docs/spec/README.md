@@ -1,7 +1,7 @@
 # Latchet protocol specification
 
-This directory is the normative definition of the Latchet wire protocol, version 1,
-for interoperable control servers, clients, and relays.
+This section specifies the Latchet wire protocol, version 2, so that independent
+control servers, clients and relays can interoperate.
 
 The key words MUST, MUST NOT, REQUIRED, SHOULD, SHOULD NOT, MAY and OPTIONAL are
 to be interpreted as described in RFC 2119.
@@ -10,7 +10,7 @@ to be interpreted as described in RFC 2119.
 
 | Document | Contents |
 |---|---|
-| [Identity and credentials](identity.md) | Keys, NodeId, names, tags, Latchet IPs, join keys, certificates |
+| [Identity and credentials](identity.md) | Keys, NodeId, names, tags, the derived node address, join keys, certificates |
 | [Control channel](control.md) | Control channel: mTLS framing, method set, events, liveness, version check |
 | [Network map](netmap.md) | Network map: structure, minimisation, endpoints, services, relay tickets, refresh, incremental delivery |
 | [Policy](policy.md) | Policy document, selectors, default-deny engine, compiled views, public ingress |
@@ -18,10 +18,12 @@ to be interpreted as described in RFC 2119.
 | [PROXY protocol version 2 header](local-services.md) | Forwarded local TCP connections: the PROXY protocol v2 header and TLVs |
 | [Path layer](path.md) | Path layer: UDP demultiplexing, PING/PONG/CALLME, relay encapsulation |
 | [Relay](relay.md) | Relay messages, cookie, authentication, forwarding, TCP fallback |
+| [Peer relay](peer-relay.md) | Daemon-hosted peer relays: eligibility, socket reuse, scoped tickets, chaining, path selection, opt-out, limits, crate boundary |
 | [Protocol version](compat.md) | The one protocol version, ALPN rules, and how a version mismatch is rejected |
 | [Network lock (experimental)](lock.md) | Network lock (experimental): signed grants, member declarations, signed policies, node and server obligations |
 | [Approval log](approvals.md) | Approval log: append-only leaves, checkpoints, Merkle tree and verification |
 | [Cross-organization authorization](cross-org.md) | Cross-organization authorization: doubly signed grants, revocations, connector validation |
+| [Multi-replica services](multi-replica-services.md) | One service name backed by up to 8 independent nodes, health-aware selection and failover |
 | [Error codes](errors.md) | Complete wire error code table and numeric code mappings |
 
 When two documents disagree, the interpretation that is more restrictive for an
@@ -36,14 +38,15 @@ literally in the fields that use them.
 | Term | Meaning |
 |---|---|
 | network | One set of nodes, relays and a policy, administered by one server |
-| server | The control plane. Issues join keys, allocates addresses, compiles policy and hands out the network map and relay tickets |
+| server | The control plane. Issues join keys, compiles policy and hands out the network map and relay tickets |
 | relay | Forwards opaque packets between nodes that cannot reach each other directly |
+| peer relay | An eligible daemon node that forwards opaque packets for its own network over its existing data-plane UDP socket |
 | node | A process that joined the network through the SDK or the daemon |
 | peer | Another node in the same network, as seen by a node |
 | NodeId | A node's identity: its ed25519 public key |
 | control channel | The mTLS/TCP connection from a node to the server |
 | session | The QUIC connection between two nodes |
-| path | The route a packet takes between two nodes: direct, relayed over UDP, or relayed over TCP/TLS |
+| path | The route a packet takes between two nodes: direct, peer-relayed (direct or chained), relayed over UDP, or relayed over TCP/TLS |
 | stream | A QUIC bidirectional stream carrying one application connection |
 | endpoint | A candidate UDP address where a node can be reached |
 | service | A TCP or UDP port a node has published to the network |
@@ -51,26 +54,30 @@ literally in the fields that use them.
 
 ## Protocol version
 
-The protocol version is the integer 1. It is represented on the wire in two
-places, which MUST agree:
+The protocol version is the integer 2. The `protocol` member of the `register`
+request on the control channel carries it, and the control plane refuses a node
+that sends another value ([Protocol version](compat.md)). The QUIC application
+protocol name `latchet/1` names the session framing, not the protocol version; a
+node that offers a different name MUST be refused.
 
-* the QUIC application protocol name is the ASCII string `latchet/1`; a node that
-  offers a different name MUST be refused;
-* the `protocol` member of the `register` request on the control channel carries
-  the integer 1.
+Address families:
 
-Overlay addresses and public ingress sources are IPv4. Peer candidates and relay
-addresses may be IPv4 or IPv6, join key control endpoints accept host names,
-IPv4 addresses and bracketed IPv6 literals, and every node
-also carries a derived IPv6 overlay address ([Identity and
-credentials](identity.md) section 5.2); the relay handshake supports both
-address families as specified in [Relay](relay.md).
+* Public ingress sources are IPv4.
+* Peer candidates and relay addresses may be IPv4 or IPv6.
+* Join key control endpoints accept host names, IPv4 addresses and bracketed IPv6 literals.
+* Every node has one overlay address, an IPv6 address derived from its key
+  ([Identity and credentials](identity.md) section 5).
+* The relay handshake supports both address families ([Relay](relay.md)).
 
-The control channel negotiates the ALPN `latchet-ctl/1` and the relay TCP
-fallback `latchet-relay/1`; a connection that negotiates neither is closed. A
-`register` request whose `protocol` differs from the control plane's version is
+ALPN identifiers:
+
+* The control channel negotiates `latchet-ctl/1`.
+* The relay TCP fallback negotiates `latchet-relay/1`.
+* A connection that negotiates neither is closed.
+
+A `register` request whose `protocol` differs from the control plane's version is
 answered with `version_unsupported`, naming the side to upgrade, and the
-connection is closed; see [Protocol version](compat.md), [Control
+connection is closed. See [Protocol version](compat.md), [Control
 channel](control.md) and [Error codes](errors.md). Relay messages carry no
 version field, and a relay drops a message type it does not know.
 
@@ -135,7 +142,9 @@ policy documents unless stated) follows RFC 8259 with these restrictions:
   requires a strict schema. Strict means an unknown member is rejected in the
   object that carries it and in every nested object: request `params` (including
   the objects inside arrays such as `candidates` and `services`), the `data` of
-  `netmap`, `netmap_delta`, `netmap_part` and `map_error` events (including every
+  `netmap`, `netmap_delta`, `netmap_part`, `map_error`, `access_request_update`,
+  `peer_relays`, and
+  `peer_relay_punch` events (including every
   nested peer, relay, service and endpoint object), the policy document, the
   join key payload and the discovery document. Only response `result` objects
   and the response and event envelopes are lenient;
@@ -157,8 +166,8 @@ in the paragraph that defines it.
 | relay id | `[a-z0-9][a-z0-9-]{0,62}` | unique inside one network |
 | IPv4 address | dotted decimal, four decimal octets, no leading zeros | each octet 0..255 |
 | port | decimal | 1..65535 |
-| UDP/TCP endpoint in JSON | `<ipv4>:<port>` | address and port as above, exactly one `:` |
-| overlay address | IPv4 address inside the network's overlay range | assigned by the server |
+| UDP/TCP endpoint in JSON | `<ipv4>:<port>` or `[<ipv6>]:<port>` | IPv4 with one `:` or bracketed IPv6, port `1..65535` |
+| overlay address | IPv6 address derived from the network id and the node key | never assigned by the server |
 
 ### Time
 
@@ -193,7 +202,7 @@ malformed input is fixed by message type, but the general rules are:
 
 ## Permitted cryptography
 
-The complete list of cryptographic primitives protocol version 1 uses:
+The complete list of cryptographic primitives protocol version 2 uses:
 
 | Purpose | Primitive | Where |
 |---|---|---|
@@ -219,6 +228,7 @@ layouts below without an added separator.
 | Purpose | Tag or existing prefix | Signed bytes after the tag and separator or existing prefix |
 |---|---|---|
 | Relay ticket | Tag `relay-ticket/1` | Exact JSON payload bytes as transmitted, before base64url encoding where used. See [netmap §1.4](netmap.md#14-relay_ticket) and [relay §6](relay.md#6-ticket). |
+| Peer relay ticket | Tag `peer-relay-ticket/1` | Exact JSON payload bytes as transmitted (`node`, `net`, `relay`, `exp`), before base64url encoding where used. See [peer relay §4](peer-relay.md#4-peer-relay-ticket). |
 | Routing table | `routing-table/1` \|\| `0x00` \|\| exact payload bytes | The multihop routing table a relay loads with `--routing-table`. |
 | Relay link authentication | Tag `relay-link-auth/1` | Cookie (16 bytes), initiator relay public key (32 bytes), responder relay public key (32 bytes), and request nonce (16 bytes). See [relay §2.3](relay.md#23-inter-relay-links). |
 | Relay link confirmation | Tag `relay-link-ok/1` | Request nonce (16 bytes), initiator relay public key (32 bytes), responder relay public key (32 bytes), and family-tagged observed address. See [relay §2.3](relay.md#23-inter-relay-links). |

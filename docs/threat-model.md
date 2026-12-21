@@ -11,9 +11,9 @@ an attacker gains by compromising one part of a deployment.
 | Application payload | The data that travels between two processes. It must stay confidential and unmodified while it crosses relays, the control plane and the public internet. |
 | Policy | It decides which process may reach which published port. A wrong policy exposes a service. |
 | Join keys | A join key lets a new node enter the network with the tags the key grants. It is a bearer credential until it expires or is revoked. |
-| Node and service inventory (the network map) | Names, addresses, published ports, tags and connection metadata. It is sensitive even when payload is not. |
+| Node and service inventory | Names, addresses, published ports, tags and connection metadata. The server sends nodes the part they may see, with the compiled allow lists (the network map). It is sensitive even when payload is not. |
 | Availability | The network must not be trivially turned off by an outsider or by one bad peer. |
-| Server state | Nodes, keys, policy and the proposal history live in one file on the control host. |
+| Server state | Nodes, keys, policy and the proposal history held by the control plane. |
 | Approval log key (`audit.key`) | The control plane signs the policy-apply log with it. Whoever holds it can forge log entries and checkpoints. |
 
 ## 2. Trust boundaries
@@ -38,12 +38,14 @@ an attacker gains by compromising one part of a deployment.
    signed by the server; the node is authenticated by a cookie bound to its
    source address and a signature over the relay key. Until authentication
    succeeds the relay stores no per-client state.
-5. **Admin to control plane.** Policy changes, public ingress changes, join
-   key creation and node removal exist only on a local Unix socket that the
-   control process creates with owner-only permissions. There is no network
-   path to those operations. The one bounded exception is child-token minting by
-   a node that joined with a delegable key: it can only create shorter lived,
-   narrower identities inside a scope a human set on its own key (section 6.2).
+5. **Admin to control plane.** On the hosted service, policy changes, public
+   ingress changes, join key creation and node removal go through the
+   authenticated web panel and REST API; on a self-hosted control server they
+   exist only on a local Unix socket created with owner-only permissions. There
+   is no path to those operations over the node control channel or SDK. The one
+   bounded exception is child-token minting by a node that joined with a
+   delegable key: it can only create shorter lived, narrower identities inside a
+   scope a human set on its own key (section 6.2).
 6. **Internet to gateway.** A public ingress listener is the only port Latchet
    opens to the internet, and it accepts only the source ranges in its policy
    entry. Anyone who can reach it is untrusted.
@@ -55,9 +57,9 @@ controls it, they can:
 
 - **Add a node of their own to a network and give it access.** Nodes trust the
   public keys, endpoints and compiled allow lists that the server puts in the
-  network map. A malicious server can therefore list an attacker node as a peer
-  and claim that the policy allows it to reach a protected port. When the
-  destination node publishes that port, the attacker node is accepted.
+  network map. A malicious server can list an attacker node as a peer and claim
+  that the policy allows it to reach a protected port. If the destination node
+  publishes that port, the attacker node is accepted.
 - **Remove nodes and change policy**, which is denial of service for the whole
   network.
 - **Issue join keys** with any tags and lifetime the attacker wants, and
@@ -72,12 +74,12 @@ controls it, they can:
   delay and observe (see section 4).
 - **Announce a next server key of its own.** Whoever holds the current server
   private key can sign an announcement for any next key, and a node that
-  verifies it with the key it pins accepts the switch. Server key rotation
-  therefore does not defend against a leaked current key: it bounds how long a
-  key that is being retired normally can be used, and it lets a healthy network
-  change its identity without re-issuing every join key. If the current key may
-  have leaked, the only recovery is a new join key after the switch, or the
-  network lock, whose network key is not affected by a server key rotation.
+  verifies it with the key it pins accepts the switch. Rotation therefore does
+  not defend against a leaked current key. It bounds how long a retiring key can
+  be used, and it lets a healthy network change its server key without
+  re-issuing every join key. If the current key may have leaked, the only
+  recovery is a new join key after the switch, or the network lock, whose network
+  key a server key rotation does not affect.
 
 What a compromised control plane **cannot** do: read or modify application
 payload, impersonate a node to another node (it has no node private keys), or
@@ -114,6 +116,62 @@ relay forwarded byte rate (unlimited by default). A network that exceeds its
 byte cap drops packets; a network beyond its session cap is refused at AUTH
 with `rate_limited`.
 
+### 4.1 A compromised peer relay
+
+An eligible daemon node may act as a peer relay for other nodes in its own
+network ([Peer relay](spec/peer-relay.md)). A peer relay runs the same
+ciphertext-only, zero-pre-auth-state, anti-amplification forwarding core as a
+platform relay, scoped strictly to its own network via `peer-relay-ticket/1`
+tickets.
+
+Compromising a node that hosts peer relaying gives an attacker:
+
+- **Transport metadata for flows that traverse it.** The peer relay sees the
+  32-byte `NodeId` of each client that authenticates on it and the destination
+  `NodeId` of each forwarded `SEND`, the source IP address and UDP port of
+  directly connected clients (or the platform relay ID for chained clients),
+  ciphertext datagram sizes, packet timing, counts, direction, and session
+  duration, plus the ticket fields (`node`, `net`, `relay`, `exp`). It does NOT
+  see platform ticket claims (`aud`, `mh`, `cp`), application plaintext, node
+  names, tags, published ports, or policy rules.
+- **Reduced peer-graph hiding for relayed flows.** Normally a compromised node
+  learns only about peers that share a policy rule or route with it. When a
+  peer relay forwards for two nodes `A` and `B` with which it has no policy
+  relationship, it learns that `A`'s and `B`'s `NodeId`s belong to the same
+  network and are exchanging ciphertext of observed timing and volume. Networks
+  requiring strict metadata isolation between segments can exclude untrusted
+  nodes or turn peer relay off at the administrator level (local
+  `latchet set relay off` and admin exclusion switches only narrow).
+- **Denial of service on its own relay path.** Dropping, delaying, reordering,
+  or corrupting ciphertext, emitting spurious `PEER_GONE`, or refusing `AUTH`.
+  Clients detect stalls within 2 to 5 seconds (`clamp(max(2 s, 3 * srtt), 2 s, 5 s)`),
+  fail over automatically to direct UDP, another peer relay, or a platform relay,
+  and place the host in exponential cooldown (30 s to 600 s).
+- **Misrouting within its session table.** Delivering a packet to the wrong
+  authenticated client or spoofing `RECV.src`. Receiving nodes reject mismatched
+  ciphertext cryptographically via pinned QUIC/TLS 1.3 keys and Ed25519
+  signatures on all path control messages.
+
+What a compromised peer relay **cannot** do:
+
+- **Read, modify, or forge application payload** (end-to-end QUIC/TLS 1.3 with
+  pinned node keys and post-quantum hybrid key exchange where supported).
+- **Bypass access control or reach ports on relayed peers.** Hosting peer
+  relaying adds zero `allow_in`/`allow_out` entries and never inserts the peer
+  relay into clients' `peers[]` list.
+- **Impersonate any peer or platform relay**, or **mint or replay tickets** for
+  another relay or network (`peer-relay-ticket/1` is signed by the server key
+  and bound to `net` and `relay`; `AUTH.node_sig` binds `relay_key`, `cookie`,
+  and `nonce`).
+- **Poison reflexive endpoint discovery.** Clients ignore `observed_addr`
+  reported by a peer relay when publishing `set_endpoints` candidates.
+- **Allocate unbounded session state or amplify floods** beyond its built-in bounds (64
+  sessions, bounded fair queues, `< 256 KiB` host tables,
+  non-blocking drop-on-limit, zero pre-auth per-client state, replies no larger
+  than requests). Authenticated sessions can use all spare bandwidth.
+- **Subvert the network lock.** Under a locked network, membership and policy
+  still depend solely on offline network-key signatures (section 10).
+
 ## 5. A compromised gateway (public ingress)
 
 A gateway is an ordinary node that also listens on a public port and forwards
@@ -126,15 +184,17 @@ gives an attacker:
 - **The plaintext of the public connections it terminates.** A public client's
   TCP connection ends at the gateway and is carried to the target inside the
   end-to-end encrypted node session. The gateway is an endpoint of that
-  session, so it sees the bytes it forwards. Public ingress forwards at the transport layer,
-  not a security boundary against the gateway itself; if the application
-  protocol inside carries its own TLS, the gateway sees ciphertext.
-- **Reachability exactly as wide as its policy allows.** The network map gives
-  a gateway only the target ports of the entries it serves, so a compromised
-  gateway cannot reach other in-network services beyond those entries.
+  session, so it sees the bytes it forwards. Public ingress forwards at the
+  transport layer, so it is not a boundary against the gateway itself. If the
+  application protocol inside carries its own TLS, the gateway sees ciphertext.
+- **Reachability exactly as wide as its policy allows.** A gateway learns only
+  the target ports of the entries it serves, so a compromised gateway cannot
+  reach other in-network services.
 
 Operators should treat a public ingress gateway as part of the internet-facing
-attack surface and run it with as little else as possible.
+attack surface and run it with as little else as possible. On the hosted
+service at `https://app.latchet.dev`, public ingress is HTTPS-only and
+terminates at hosted edge servers.
 
 ## 6. A compromised node inside the network
 
@@ -227,10 +287,21 @@ child it created.
   network stack. Any local process that can read the interface, and anyone with
   root on that host, sees the traffic. TUN mode is a convenience for tools that
   cannot import a library; it is not a way to protect a host from itself.
+- **Local addresses.** The IPv4 addresses TUN mode gives to peer names exist only
+  on this machine. No other node, the server or a relay sees them, and they carry
+  no authority: a program that copies one to another machine reaches nothing or a
+  different peer. Each machine picks its block of addresses from a fixed list and
+  moves to another block when other software takes it.
+- **When TUN mode cannot start.** Without permission, a free block of addresses
+  or a TUN device, the node does not exit: it opens the local proxy on a loopback
+  address and stays online. Policy applies the same way, the proxy accepts only
+  loopback connections (section 12), and the node does not widen access by itself.
 - **What a compromised local process cannot do**: change policy, create join
   keys, create public ingress entries or remove nodes. Those operations exist
-  only on the control plane's local admin socket, which the client does not
-  expose over any SDK or network path. A process on a node that joined
+  only on the control plane's administration interface (the authenticated panel
+  and REST API on the hosted service, or the local admin socket on a self-hosted
+  server), which the client does not expose over any SDK or node control
+  channel. A process on a node that joined
   with a delegable key can mint the bounded child tokens of section 6.2; that is
   the only key creation reachable from a node, and the command
   line exposes no way to call it.
@@ -247,19 +318,22 @@ source address in its connection events.
 
 ## 9. Known limitations
 
-- Overlay node addresses, TUN ping/traceroute, and DNS answers support IPv4 and derived IPv6 (`fd00::/8`); off-network routed targets and TUN exit routes are IPv4-only. Control and relay endpoints support IPv4 and IPv6.
+- Node names, TUN ping and traceroute, and DNS answers support IPv4 (the local addresses of TUN mode) and derived IPv6 (`fd00::/8`).
+- Off-network routed targets and TUN exit routes are IPv4-only.
+- Control and relay endpoints support IPv4 and IPv6.
 - An outbound proxy sees destination, timing and traffic volume; pinned TLS excludes proxies that terminate TLS.
-- The control plane sees network metadata, and the relay sees transport metadata; neither sees application payload.
+- The control plane sees network metadata, and platform or peer relays see transport metadata for flows that traverse them; none of them sees application payload. A peer relay can observe `NodeId`s, source addresses, timing, and volume for same-network flows routed through it even when it shares no policy rule with those peers; administrators can exclude nodes or disable peer relay per network ([Peer relay](spec/peer-relay.md)).
 - Network lock is experimental and off by default; see [network lock](#10-when-the-network-lock-is-enabled) before relying on it.
 - Packet sizes and timing are visible on the path.
 - Ticket and identity expiry depend on synchronized clocks.
 - Treat join keys and delegated tokens as bearer credentials.
-- Key exchange is post-quantum hybrid (X25519 plus ML-KEM-768) for peer sessions, the control connection and the relay TCP fallback when both ends and the CPU support it, so traffic recorded today cannot be opened later by a quantum computer through the key exchange. Node identity and handshake signatures are Ed25519 and are not post-quantum. A peer or CPU without the hybrid group falls back to X25519 without an error; `latchet status --json` shows the group in use (`control_kx`, and `kx` on each peer).
+- Key exchange is post-quantum hybrid (X25519 plus ML-KEM-768) for peer sessions, the control connection and the relay TCP fallback, when both ends and the CPU support it. Traffic recorded today cannot be opened later by a quantum computer through the key exchange.
+- Node identity and handshake signatures are Ed25519 and are not post-quantum.
+- A peer or CPU without the hybrid group falls back to X25519 without an error. `latchet status --json` shows the group in use (`control_kx`, and `kx` on each peer).
 - A TUN host sees plaintext.
 - Public ingress is an internet-facing listener, limited by policy to its configured source ranges.
 - After node removal reaches a peer, existing streams can drain for up to 1500 ms; new streams and datagrams are refused.
 - Rate limits and bounded queues reduce denial-of-service risk, but floods and compromised infrastructure can disrupt availability.
-
 
 ## 10. When the network lock is enabled
 
@@ -307,13 +381,13 @@ two things: **who is a member** and **what the policy is**.
   computes the allow lists, routes and public ingress itself instead of using
   the ones the server compiled. Before dialling, it requires that its own
   computed allow list permits the port.
-- **Addresses are not part of the lock.** The Latchet IP stays
-  server-assigned and is not signed. Access control in a locked network never
-  relies on an IP: selectors match names and tags from signed objects, and the
-  dial gate uses the locally computed allow list. In the system-level access
-  mode the application sees the source IP the operating system and the server
-  produce, so that address is server-determined and must not be used for
-  authentication.
+- **Addresses are not part of the lock.** A node's `ip6` is derived from its
+  public key and the network, and the IPv4 addresses of TUN mode are chosen by
+  each machine; neither is signed or assigned by the server. Access control in a
+  locked network never relies on an IP: selectors match names and tags from
+  signed objects, and the dial gate uses the locally computed allow list. In
+  the system-level access mode the application sees source addresses the
+  operating system produces, so they must not be used for authentication.
 
 A compromised server can still, by design:
 
@@ -336,7 +410,7 @@ an older policy version. Delegation is not available in a locked network.
 
 ## 11. The approval log
 
-The control plane records every successful policy apply in an append-only
+The self-hosted control plane records every successful policy apply in an append-only
 verifiable log in its data directory with a signed C2SP
 `tlog-checkpoint` after each entry. The checkpoint is signed with a separate
 ed25519 key (`audit.key`, mode 0600) that is not the server identity key. The
@@ -387,7 +461,7 @@ records what the server did, while the lock decides what a node accepts
 With `--dns`, TUN mode points the host's name resolution at the in-network
 answerer for the names the network owns: the network suffix, the custom names an
 administrator added that this node can see, the host names of its routes, and the
-reverse zones of the overlay and mapped ranges.
+reverse zone of the local address block.
 
 - **With a per-domain resolver**, the daemon connects the device to it with that
   resolver's own commands: systemd-resolved (`resolvectl dns`, `domain` and
@@ -408,6 +482,36 @@ reverse zones of the overlay and mapped ranges.
   resolver file stays a symlink. This is not the default because the answerer then
   sees every query of the machine, and a daemon that dies leaves every lookup
   waiting for it first.
+- **On Windows**, the daemon adds one rule to the Name Resolution Policy Table
+  (NRPT) with the DnsClient PowerShell cmdlets, and sets a connection-specific
+  suffix on its adapter.
+  - The rule lives in the registry, not in the process. Its comment starts with
+    `latchet`, ends with `: managed rule, removed when latchet stops`, and holds a
+    short tag of the daemon's state directory, so two daemons on one machine do
+    not remove each other's rules.
+  - If the daemon is killed or the machine loses power, the rule stays and
+    sends the network's names to an address nobody answers. It goes when the
+    daemon starts again (it removes old rules first) or when you remove it by
+    hand with the [uninstall steps](operator/install.md#uninstall). The adapter,
+    its address and its suffix go away with the process.
+  - A rule from Group Policy wins over this one for the same domain.
+  - The daemon runs PowerShell with the system modules only and reads the script
+    from its standard input, so no name is parsed by a command line.
+- **On macOS**, the file the daemon writes for the network suffix in
+  `/etc/resolver` has a `search` line. The system then also tries every
+  one-label name the machine looks up, such as `intranet`, as that name under
+  the suffix, and the query goes to the answerer. Windows does the same through
+  the adapter's suffix. A name nobody owns is answered with "no such name", and
+  the system goes on to its other search domains.
+
+**`wintun.dll`** is the adapter driver of the WireGuard project, loaded into the
+daemon, which runs with administrator rights. The installer downloads it from
+`www.wintun.net`, checks the archive's SHA-256 and the WireGuard LLC signature,
+and puts it next to `latchet.exe`. The daemon loads that exact path and refuses
+the file unless its SHA-256 is that of the pinned release for the machine's
+architecture. A copy someone else put there is not loaded. For a per-user
+install the folder is writable by that user only, and that user's rights are what
+the daemon has anyway.
 
 In all cases, queries for the names the answerer owns are sent in plaintext to
 the answerer inside the node over the TUN path, so the host can read them like any
@@ -424,26 +528,52 @@ node sees is decided by the server's visibility rule, never by the node.
 
 With `--dns-listen`, the same answerer also answers on one local address for the
 containers of the host. Anything that can send a datagram to that address can ask
-for the node names, their Latchet IPs and the custom names of this node, and
-can open connections through the mapped addresses it gets as this node. The address
+for the node names, their local addresses and the custom names of this node, and
+can open connections through the local addresses it gets as this node. The address
 is meant to be a bridge address that only the host's own containers reach; the
-option is off by default and refuses `0.0.0.0`.
+option is off by default and refuses `0.0.0.0`. The address also passes names the
+network does not own to the host's name servers, so it works as a DNS forwarder for
+its clients: only queries from private, loopback, link-local and shared
+(`100.64.0.0/10`) sources are forwarded, so every machine that shares such a network
+with the address can use it, and only plain IN-class queries for names outside this
+network's own names and reverse zones. Each source is limited to 200 queries per
+second and at most 64 are in flight. An answer to a query without EDNS0 that is
+larger than 512 bytes is cut to its question with the truncation bit set, so a small
+query cannot be turned into a large datagram; a query that asks for EDNS0 gets the
+upstream's answer as it is.
 
 With `--local-proxy`, the node also listens on one loopback address for HTTP and
-SOCKS5, with no password, and for DNS. Any program of the machine can use it, and
-the listener refuses any address that is not loopback. The nodes the map shows, the
-custom names, every name under the network suffix, the host names and networks of
-the node's routes and the overlay range go through the network, and an exit route
-does not widen that. Every other destination is connected directly from this
-machine, which any local program could do without the proxy. Through the network it
-reaches nothing the node could not reach with `--tun`, and a policy that allows less
-on this node allows less through the proxy. A web page gains nothing from it: the
-browser sends the page's requests through the proxy only when the user set the
-proxy, and then they go where they would have gone without it. A plain request to
-the port is answered only for the documents it serves. Those carry names and
-networks only, and answer only when the `Host` header names the listener, so a name
-that an attacker points at the loopback address cannot read them. The node never
-changes the system's proxy or DNS setting.
+SOCKS5, with no password, and for DNS. The listener refuses any address that is not
+loopback.
+
+- **Who can use it.** Any program on the machine.
+- **What goes through the network.** The nodes the map shows, the custom names,
+  every name under the network suffix, and the host names and networks of the
+  node's routes. An exit route does not widen that. Every other destination is
+  connected directly from this machine, which any local program could do without
+  the proxy.
+- **What it adds.** Nothing the node could not reach with `--tun`. A policy that
+  allows less on this node allows less through the proxy.
+- **Web pages.** A page gains nothing from it. The browser sends only private DNS
+  names and routed addresses through the proxy, and only when the local proxy is
+  enabled and either Latchet set the system automatic proxy URL in user mode or the
+  user set the proxy. Public requests go direct.
+- **Plain requests.** A plain request to the port is answered only for the
+  documents it serves. They carry names and networks only, and answer only when the
+  `Host` header names the listener, so a name that an attacker points at the
+  loopback address cannot read them.
+- **System proxy setting.** In user mode (a non-root, non-ephemeral node), when no
+  other system proxy, PAC or WPAD setting is active, Latchet sets the automatic
+  proxy URL (PAC) and restores the previous setting on stop. An existing proxy is
+  never overwritten, and the local proxy never changes the system's DNS setting.
+  System services, root runs and `--ephemeral` nodes never modify system proxy
+  settings.
+- **Scope of that setting.** On Windows and Linux (GNOME and KDE) it is per-user.
+  On macOS, `networksetup` writes the system-wide network service configuration,
+  which applies to all local users, so on a shared Mac other users' browsers can
+  reach the loopback proxy while it runs.
+- **When the daemon stops.** Browsers fall back to direct connections if the local
+  proxy is unreachable.
 
 ## 13. What this model does not cover
 

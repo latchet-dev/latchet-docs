@@ -11,13 +11,13 @@ entire view atomically.
 {
   "version": 42,
   "network": {"id": "u7Ql2mYb9Xe4Tz1pRc3aBw", "suffix": "<suffix>"},
-  "self": {"key": "<64 hex>", "name": "api", "ip": "100.64.0.5",
+  "self": {"key": "<64 hex>", "name": "api", "ip6": "<derived address>",
            "tags": ["svc"], "expires_at": null},
   "peers": [
     {
       "key": "<64 hex>",
       "name": "db",
-      "ip": "100.64.0.7",
+      "ip6": "<derived address>",
       "tags": ["db"],
       "online": true,
       "endpoints": [{"addr": "203.0.113.9:41000", "kind": "reflexive"}],
@@ -61,8 +61,7 @@ MUST NOT be applied (section 6).
 |---|---|---|---|
 | `key` | string | 64 lowercase hex | Node's NodeId |
 | `name` | string | `1..63` chars | Assigned node name |
-| `ip` | string | dotted decimal IPv4 | Overlay IPv4 address |
-| `ip6` | string | optional, IPv6 text | Derived IPv6 overlay address |
+| `ip6` | string | IPv6 text | Derived IPv6 overlay address |
 | `tags` | array of string | `0..16`, sorted, unique | Granted tags |
 | `expires_at` | integer or null | | UNIX seconds expiry or null |
 | `routes_out` | array | optional, `0..256` | Approved routes usable by this node; absent when none applies |
@@ -88,7 +87,7 @@ MUST NOT be applied (section 6).
 | `via` | Router NodeId (MUST appear in `peers[]`) |
 | `src` | Authorized source NodeIds (sorted ascending, unique) |
 | `targets` | Canonical sorted unique targets: IPv4 addresses (byte order), then IPv4 CIDRs `(network, prefix)`, then host names or `*.` patterns (lowercase byte order) |
-| `ports` | Canonical port specifications (section 3, plus optional `icmp` with `icmp-via`) |
+| `ports` | Canonical port specifications (section 3, plus optional `icmp`) |
 
 Approved routes keep source and router nodes visible in each other's `peers[]`
 even when both `allow_in` and `allow_out` are empty.
@@ -99,8 +98,7 @@ even when both `allow_in` and `allow_out` are empty.
 |---|---|---|---|
 | `key` | string | 64 lowercase hex | Peer NodeId |
 | `name` | string | `1..63` chars | Peer name |
-| `ip` | string | dotted decimal IPv4 | Peer overlay IPv4 address |
-| `ip6` | string | optional, IPv6 text | Peer derived IPv6 overlay address |
+| `ip6` | string | IPv6 text | Peer derived IPv6 overlay address |
 | `tags` | array of string | `0..16`, sorted, unique | Display tags |
 | `online` | bool | | Whether peer holds an active control connection |
 | `paused` | bool | optional | `true` when peer paused in silent mode (absent = `false`) |
@@ -114,12 +112,14 @@ even when both `allow_in` and `allow_out` are empty.
 Endpoint kinds rank as `host` (0), `reflexive` (1), `manual` (2); duplicate or
 unsorted endpoints are invalid.
 
-`services[].proto` is `tcp` or `udp` (`port` `1..65535`). A `tcp` service entry
-may carry `"available": <bool>`; `udp`
-entries carrying `available` MUST be rejected. Absent `available` means no health
-status. Nodes receiving `available: false` or `paused: true` fail dials locally
-with `service_unavailable` or `peer_paused` before opening a stream
-([Peer sessions (QUIC)](session.md)).
+`services[].proto` is `tcp` or `udp` (`port` `1..65535`).
+
+* A `tcp` service entry may carry `"available": <bool>`. A `udp` entry that
+  carries `available` MUST be rejected.
+* Absent `available` means no health status.
+* A node that receives `available: false` or `paused: true` fails dials locally
+  with `service_unavailable` or `peer_paused` before opening a stream
+  ([Peer sessions (QUIC)](session.md)).
 
 ### 1.3 `relays[]`
 
@@ -220,8 +220,12 @@ Non-canonical lists, uppercase protocols, port 0, or duplicates MUST be rejected
 
 ## 4. Relay inputs and multihop offers
 
-`relays[]` and `relay_ticket` feed relay selection ([Path layer](path.md) and
-[Relay](relay.md)).
+`relays[]` and `relay_ticket` feed platform relay selection
+([Path layer](path.md) and [Relay](relay.md)). Peer relays are NOT placed in
+`relays[]` and do NOT use `relay_ticket`; they are delivered separately via the
+additive `peer_relays` control event with domain-separated `peer-relay-ticket/1`
+tickets so 0.2.x strict netmap parsing stays unchanged
+([Peer relay](peer-relay.md) section 4 and section 5.4).
 
 ### 4.1 Multihop offers
 
@@ -271,9 +275,9 @@ higher-version map is applied ([Network lock (experimental)](lock.md) section 5)
 8. Present `names` lists are sorted by `name`, unique, <= 1024 entries, valid
    DNS/wildcard grammar, and point solely to `self.key` or peers in `peers[]`
    (`1..8` sorted unique targets).
-9. Every present `self.ip6` and `peers[].ip6` equals the address derived from
+9. `self.ip6` and every `peers[].ip6` equals the address derived from
    `network.id` and that key ([Identity and credentials](identity.md) section
-   5.2).
+   5).
 10. Present `multihop_offers` lists have <= 1024 entries sorted by
     `(entry, exit)` naming distinct relays from `relays[]` with `share` in
     `0..=1000`.

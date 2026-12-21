@@ -1,33 +1,38 @@
 # Use private DNS names from a browser, curl and git
 
-The node runs a small proxy on this machine. Point your browser, `curl`, `git` or
-any other program that honors a proxy setting at it, and they open private
+The node can run a small proxy on this machine, so browsers open private
 services by their own names, with the service's own certificate. There is no
-virtual network card and no change to the system's DNS. Private DNS names go
-through Latchet; everything else is connected directly, so the setting can stay on
-for all your traffic.
+virtual network card and no change to the system's DNS.
 
 ```sh
 latchet set local-proxy on
-eval "$(latchet local-proxy --env)"
-curl https://wiki.example.com/
 ```
 
-Latchet never changes the system's proxy setting. You change it, or your coding
-agent does it after asking you (see the [agent guide](../reference/browser-access.md)).
+Private DNS names go through Latchet and everything else connects directly, so
+you can leave it on for all your traffic.
+
+On a node that is not root and not ephemeral, turning it on also points the
+system's automatic proxy setting (PAC) at
+`http://127.0.0.1:7378/latchet/proxy.pac`. If you already have a system proxy
+or PAC, Latchet leaves it unchanged and tells you how to add Latchet to it.
+Turning `local-proxy` off, stopping the node or uninstalling restores your
+previous setting. While the daemon is stopped, browsers connect directly.
+
+For proxy apps such as Clash or Surge, you or your coding agent can add the
+rule list instead (see the [agent guide](../reference/browser-access.md)).
 
 ## Start the proxy
 
 On a running node, turn it on with `latchet set local-proxy on`. The setting is saved
-and kept at the next start. Setting it restarts the node inside the daemon, which takes a
-few seconds and keeps its identity. To start with it instead, use the flag, the
+and kept at the next start. Setting it restarts the node, which takes a few seconds
+and keeps its identity. To start with it instead, use the flag, the
 environment variable or the config file; a start option wins over `latchet set`. The
 default address is `127.0.0.1:7378`.
 
 ```sh
-latchet set local-proxy on                   # 127.0.0.1:7378
+latchet set local-proxy on                   # 127.0.0.1:7378 (shorthand: latchet local-proxy on)
 latchet set local-proxy 127.0.0.1:9000       # another port
-latchet set local-proxy off                  # stop it
+latchet set local-proxy off                  # stop it (shorthand: latchet local-proxy off)
 latchet up --local-proxy                     # 127.0.0.1:7378
 latchet up --local-proxy=127.0.0.1:9000      # another port
 LATCHET_LOCAL_PROXY=on latchet up            # the same, from the environment
@@ -44,17 +49,24 @@ Only a loopback address is accepted, because the proxy asks for no password.
 this node can reach, the same as with TUN mode. Use it on a machine you trust, and
 give the node a policy that allows only what this machine needs.
 
-## Command line programs
+## Command line programs (optional)
 
-`latchet local-proxy --env` prints the environment variables that `curl`, `git`,
-`npm`, `pip` and most other command line programs read. It uses the address the
-proxy really listens on.
+Browsers read the system's automatic proxy setting, whereas command line
+programs such as `curl`, `git`, `npm` and `pip` read proxy environment
+variables. Latchet does not edit your shell profile. To point the current
+terminal at the local proxy, run `latchet local-proxy --env`, which uses the
+address the proxy really listens on.
 
 ```sh
 eval "$(latchet local-proxy --env)"
 ```
 
-To keep it, add that line to your shell's startup file (`~/.zshrc`, `~/.bashrc`).
+To keep it in your shell's startup file (`~/.zshrc`, `~/.bashrc`) without printing an error when Latchet is stopped, use:
+
+```sh
+eval "$(latchet local-proxy --env 2>/dev/null || true)"
+```
+
 It sets `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` (SOCKS5, with the name looked up
 by the proxy), `NO_PROXY=localhost,127.0.0.1` and the same names in lower case,
 because some programs read only one spelling. `latchet local-proxy --env --json`
@@ -64,6 +76,12 @@ On Windows, `--env` prints PowerShell lines:
 
 ```powershell
 latchet local-proxy --env | Invoke-Expression
+```
+
+In a PowerShell profile, silence the error when the daemon is stopped:
+
+```powershell
+if ($lines = latchet local-proxy --env 2>$null) { $lines | Invoke-Expression }
 ```
 
 Check it with a private DNS name and a public address:
@@ -76,14 +94,40 @@ git clone https://git.example.org/team/project.git
 
 ## Browsers and the system
 
-Set the proxy in the system settings, or in the browser's own proxy settings.
-The simplest setting is a manual proxy: HTTP and HTTPS proxy `127.0.0.1`, port
-`7378`. Public sites then pass through the proxy and are connected from this
-machine, with this machine's DNS.
+When `local-proxy` starts in user mode (a non-root, non-ephemeral node, such as
+`--user` / `-User` or running `latchet up` as your own account), Latchet
+automatically sets the automatic proxy URL to
+`http://127.0.0.1:7378/latchet/proxy.pac` (or the custom port you chose) if no
+other system proxy, PAC, or WPAD setting is active:
 
-To keep public traffic out of the proxy altogether, point the automatic proxy
-setting at the script instead. It sends only private DNS names to the proxy and
-everything else direct.
+- **Windows and Linux (GNOME or KDE)**: sets only the current user's automatic
+  proxy setting, without needing administrator rights.
+- **macOS**: uses `networksetup` on enabled network services (works without
+  `sudo` for standard macOS administrator accounts; on a restricted account,
+  Latchet keeps the proxy running and prints manual setup instructions). Because
+  macOS stores network service proxy settings machine-wide, the setting applies
+  to **all local users** on that Mac while active.
+
+Latchet records the previous setting in `<state-dir>/system-proxy.json` before
+changing anything and restores it when `local-proxy` turns off, the daemon
+stops, or you uninstall. If automatic restoration fails, the backup is preserved
+and Latchet prints a one-line recovery command; while the daemon is stopped,
+browsers fall back to direct connections. If another system proxy, PAC, or WPAD
+is already set, Latchet leaves it alone and prints a one-line note.
+
+System services (Linux `systemd`, macOS `launchd`, Windows `SYSTEM` task),
+`root`/`sudo` runs, and `--ephemeral` nodes **never** modify system proxy
+settings; they print a one-line instruction with the PAC URL so you can set it
+manually if needed.
+
+On a headless Linux machine, an unsupported desktop, or a browser that keeps
+its own proxy settings (such as Firefox), you can still configure the PAC URL
+or manual proxy yourself. The simplest manual setting is HTTP and HTTPS proxy
+`127.0.0.1`, port `7378`. Public sites then pass through the proxy and are
+connected from this machine, with this machine's DNS.
+
+To point the automatic proxy setting at the script manually (only private DNS
+names go to the proxy; everything else goes direct):
 
 macOS (use the name `networksetup -listallnetworkservices` prints):
 
@@ -122,8 +166,7 @@ Private destinations go through Latchet:
 - the nodes you can see, by short name (`db`) or full domain name (`db.<network suffix>`);
 - every other name under the network's suffix (the network refuses names that are no node);
 - custom names the network gives you (`wiki.example.com`);
-- host names and networks of the routes you may use;
-- the Latchet IP of each node.
+- host names and networks of the routes you may use.
 
 Everything else is connected directly from this machine, by its own DNS and its own
 network, as if there were no proxy. A private DNS name is never looked up in the
@@ -141,8 +184,8 @@ from this machine only.
 ## What the port serves
 
 Run `latchet local-proxy` for the addresses, or `latchet local-proxy --json` for
-a script. Every rule file is built from the current network map, so a new node or a
-new name shows up at the next fetch.
+a script. The rule files always reflect the current network, so a new node or a new
+name shows up at the next fetch.
 
 | Path | For |
 |---|---|
@@ -162,10 +205,10 @@ The rule files answer only when the `Host` header names the listener
 name that points at your machine.
 
 The same address answers DNS over UDP for those names. With TUN mode and `--dns`
-the answer is the mapped address TUN mode uses. Without TUN it is
+the answer is the local address TUN mode gave that name. Without TUN it is
 `100.127.255.254`, an address nothing routes to: a program that connects to it by
 address reaches nothing, and the private network is reached through the proxy, by
-name. On Windows the proxy and the files work, and this DNS is not served.
+name.
 
 ## Reference: a proxy app with rules
 
@@ -278,10 +321,10 @@ sing-box) sends the Latchet process around the app. On Windows the process is
 `latchet.exe`. `latchet doctor` tells you when another program's tunnel carries the
 default route.
 
-If you also run Latchet's own TUN mode, keep the addresses Latchet routes out of
-the app's TUN routes: the Latchet IP of each node and Latchet's reserved
-block `100.127.0.0/16`. The rule sets above list the node addresses, so a rule
-that sends them to Latchet's proxy covers them.
+If you also run Latchet's own TUN mode, keep the address block Latchet uses out of
+the app's TUN routes. `latchet status` shows it as `tun.local_block` (for
+example `100.127.0.0/16`). The rule sets above list names and routed networks, not
+node addresses, so they do not cover it.
 
 ## See what this machine does
 

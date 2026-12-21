@@ -45,6 +45,7 @@ its own style, so `dial_via` is `dialVia` in Node.js, Kotlin and Swift and `Dial
 | Wait until the peer has the data | `wait_closed` | `wait_closed` | `waitClosed` | `WaitClosed` | `waitClosed` | `waitClosed` | `latchet_stream_wait_closed` |
 | Who is behind a local address | `whois` | `whois` | `whois` | `Whois` | `whois` | `whois` | `latchet_whois` |
 | Node snapshot | `status` | `status` | `status` | `Status` | `status` | `status` | `latchet_status_json` |
+| Assigned node name | `name` | `name` | `name` | `Name` | `name` | `name` | in `latchet_status_json` |
 | Visible members | `peers` | `peers` | `peers` | `Peers` | `peers` | `peers` | in `latchet_status_json` |
 | Routes this node may use | `routes` | `routes` | `routes` | not available | not available | not available | not available |
 | Mint a child join key | `mint_join_token` | `mint_join_token` | `mintJoinToken` | `MintJoinToken` | `mintJoinToken` | `mintJoinToken` | `latchet_mint_join_token` |
@@ -53,17 +54,15 @@ its own style, so `dial_via` is `dialVia` in Node.js, Kotlin and Swift and `Dial
 
 The options that start a node also share their names: the join key (`join_token`
 in Rust and C, `join` in Python and Node.js, `JoinToken` in Go, `joinKey` in Kotlin and Swift), `name`,
-`state_dir`, `ephemeral` and the shutdown timeout.
+`state_dir` (`stateDirectory` in Swift), `ephemeral` and the shutdown timeout.
 
 ## Behaviour that is the same everywhere
 
 **Where the key lives.** Pass a state directory to keep the node's key and
 identity across restarts, or choose ephemeral mode to keep the key in memory.
-The C ABI and the Rust, Python, Node.js, Go, and Kotlin SDKs refuse to start
-with `invalid_argument` when given neither or both. The Swift SDK also refuses
-both, and supplies a default state directory (`Application Support/Latchet` on
-Apple platforms, `$XDG_DATA_HOME/latchet` on Linux) when given neither before
-calling the C ABI.
+The C ABI and every SDK refuse to start with `invalid_argument` when given
+neither or both. The Swift SDK checks both cases itself, before calling the C
+ABI, with the same message and hint.
 
 **Shutdown.** The node runs its own shutdown. If the caller stops waiting (a
 cancelled future in Rust, Python or Node.js, a timeout in C), the shutdown
@@ -76,6 +75,16 @@ the missed count (Python and Node.js); read node status to catch up.
 
 **UDP size.** Maximum payload is 65,507 bytes; larger payloads fail with
 `frame_too_large`.
+
+**Node names.** `name` is a requested name on the first registration. In an
+unlocked network, if another node already holds that name, the control plane
+assigns the first free numbered suffix (such as `api-2`) instead of failing;
+read the assigned name from the node handle. In a locked network, a collision
+fails with `name_taken`.
+
+**Write acknowledgement.** `wait_closed` / `waitClosed` / `WaitClosed` waits
+only for the peer's transport to acknowledge every byte you wrote and closed on
+the send side. It does not wait for the peer's reply to arrive on the read side.
 
 **Errors.** Every failure returns a stable `code`, a `message`, and a `hint`.
 Branch on `code`; see [Handling errors](reference/error-codes.md).

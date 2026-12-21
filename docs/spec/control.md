@@ -1,8 +1,8 @@
 # Control channel
 
 Every node maintains one TLS 1.3 connection to the server for registration,
-network maps, endpoint and service announcements, liveness, and connection
-event batches.
+network maps, endpoint and service announcements, liveness, connection event
+batches, and access requests.
 
 ## 1. Transport
 
@@ -84,12 +84,17 @@ Failure:
 ~~~
 
 * Defined events are `netmap` (section 7), `map_error` (section 7.1),
-  `netmap_delta` (section 7.2), and `netmap_part` (section 7.3). Receivers MUST
+  `netmap_delta` (section 7.2), `netmap_part` (section 7.3),
+  `access_request_update` (section 7.4), `peer_relays`
+  ([Peer relay](peer-relay.md) section 5.4), and `peer_relay_punch`
+  ([Peer relay](peer-relay.md) section 5.5). Receivers MUST
   ignore unknown event names and unknown envelope members. The `data` of
-  `netmap`, `netmap_delta`, `netmap_part` and `map_error` is strict: an unknown
+  `netmap`, `netmap_delta`, `netmap_part`, `map_error`, `access_request_update`, `peer_relays`, and
+  `peer_relay_punch` is strict: an unknown
   member at any depth makes the event undecodable, so a receiver cannot
-  apply it (an unknown member in `netmap_delta` or `netmap_part` is a protocol
-  violation that drops the control connection).
+  apply it (an unknown member in `netmap_delta`, `netmap_part`, or `access_request_update` is a protocol
+  violation that drops the control connection; an invalid `peer_relays` or
+  `peer_relay_punch` event is discarded without dropping the connection).
 
 ## 4. Connection lifecycle
 
@@ -97,7 +102,13 @@ Failure:
 
 1. Dial control endpoints from the join key in order (`u`, then each `m` entry)
    using a 5-second TCP connect timeout and 10-second TLS 1.3 handshake
-   timeout, verifying the pinned server key on each endpoint.
+   timeout, verifying the pinned server key on each endpoint. When the primary
+   endpoint (`u`, or the first entry of `control_endpoints`) fails and a backup
+   endpoint succeeds, the node remembers that working backup as its preferred
+   entry for 5 minutes so brief reconnects do not stall on an unreachable
+   primary, and while connected to a backup it probes the primary endpoint
+   every 5 minutes (completing TCP, TLS 1.3, pinned-key verification, and ALPN
+   `latchet-ctl/1`) and switches back once the primary recovers.
 2. Re-resolve DNS hostnames on every connection attempt.
 3. Send `register` as the first request; any other first request fails with
    `unauthorized` and closes the connection.
@@ -110,8 +121,8 @@ Failure:
   timer.
 * Permanent failures (stop retrying): `join_secret_invalid`,
   `join_secret_expired`, `join_secret_revoked`, `join_secret_exhausted`,
-  `invalid_join_token`, `node_removed`, `node_expired`, `version_unsupported`,
-  `name_taken`.
+  `invalid_join_token`, `node_removed`, `node_expired`, `node_limit`,
+  `version_unsupported`, `name_taken`.
 * Transient failures (retry per section 4.4): `internal`, `rate_limited`,
   `resource_limit`, `control_unavailable`, and TCP/TLS errors.
 
@@ -147,7 +158,7 @@ uniform jitter, capped at 60 s. Backoff resets after a successful `register`.
 The version is checked during `register`:
 
 * `protocol` is a required integer: the one protocol version the client speaks
-  (`1` for this specification).
+  (`2` for this specification).
 * The server reads `protocol` and `version` before it validates the other
   parameters. Unless `protocol` equals its own version, it responds with
   `version_unsupported`, whose `message` names both releases and whose `hint`
@@ -171,17 +182,29 @@ Parameters:
 | `arch` | string | required | Recommended `x86_64`, `aarch64`, `armv7`, `x86`, `other`, 1..32 printable ASCII, informational |
 | `version` | string | required | Client software version, 1..64 printable ASCII, informational |
 | `ephemeral` | bool | optional | Advisory; the server determines ephemerality from the join key |
-| `protocol` | integer | required | The protocol version the client speaks; `1` |
+| `protocol` | integer | required | The protocol version the client speaks; `2` |
 
 Result:
 
 | Member | Type | Meaning |
 |---|---|---|
 | `name` | string | Assigned node name |
-| `ip` | string | Assigned overlay IPv4 address |
 | `tags` | array of string | Granted tags, sorted and unique |
-| `network` | object | `{"id": <22 base64url chars>, "suffix": <string>, "range": <string>}`, all required; `range` is the IPv4 range the server allocates overlay addresses from, in CIDR form with no host bits (`"10.235.0.0/24"`). It is informational: a node shows it and routes nothing by it |
+| `network` | object | `{"id": <22 base64url chars>, "suffix": <string>}`, both required |
 | `expires_at` | integer or null | UNIX seconds of node expiry, or null |
+| `notice` | string | Optional. One line for the person who runs the node, for example that the node's protocol version will stop being supported. A node shows it in `latchet status` (the `notice` member of `--json`). At most 512 bytes of printable characters: a notice that is longer, or contains a control character (a line break, an escape sequence), is dropped whole and shown as nothing. A self-hosted server leaves it out |
+| `control_endpoints` | array of string | Optional. The control endpoints (`host:port`, validated like `u` in [Identity and credentials](identity.md) section 6.1) the node keeps for reconnecting, in the order to try them. `1..5` entries; a list that is empty, too long or has an invalid entry is ignored whole |
+
+Both optional members are ordinary result members: a node that does not know
+them ignores them, and a server that does not send them changes nothing.
+
+A node keeps the control endpoints in its state file, the one that answered
+last first, together with which endpoint is the canonical primary when it
+registered through a backup, and tries the remembered endpoint first while its
+sticky window holds. A `control_endpoints` list replaces the saved list (with
+its first entry as the canonical primary) and takes effect for the running
+control client as well as for later restarts; the endpoint that just answered
+stays first when the new list contains it.
 
 Behaviour:
 
@@ -191,11 +214,24 @@ Behaviour:
   returns `node_removed` (`unauthorized` is reserved for requests sent before
   `register`).
 * Rate limit: 1 per 5 seconds per connection and 10 attempts per minute per
-  source IP.
+  source IP. A `register` with `join_secret` always counts.
+* The per-IP limit slows down joins. It does not count a `register` without
+  `join_secret` from a key the server holds as a current node of its network
+  (registered, not removed, not expired; the TLS handshake has proved the key).
+  Nodes behind one address can therefore all reconnect at once after a control
+  plane restart.
+* Each such node reconnects free at most 30 times per minute. Past that, the
+  attempt counts toward the source IP like any other.
+* When the server refuses such a reconnect, the attempt counts toward the source
+  IP, and that key reconnects free no more for one minute.
+* The server looks a key up for this only while the key still has free
+  reconnects in the minute. A source IP may cause at most 30 lookups per minute
+  that find no current node. After that, every `register` from it counts
+  without a lookup until the minute is over.
 
 Errors: `version_unsupported`, `join_secret_invalid`, `join_secret_expired`,
 `join_secret_revoked`, `join_secret_exhausted`, `node_removed`,
-`node_expired`, `name_taken`, `invalid_params`, `rate_limited`,
+`node_expired`, `node_limit`, `name_taken`, `invalid_params`, `rate_limited`,
 `resource_limit`, `unauthorized`, `internal`.
 
 ### 6.2 `watch_netmap`
@@ -266,10 +302,20 @@ Reports observed connection outcomes (`1..500` entries).
 | Member | Type | Meaning |
 |---|---|---|
 | `peer` | string | Peer NodeId, 64 lowercase hex |
+| `dir` | string | Optional. `outbound` (default) when the reporting node opened the connection, `inbound` when `peer` opened it to the reporting node. |
 | `proto` | string | `tcp` or `udp` |
 | `port` | integer | `1..65535` |
 | `result` | string | `allowed`, `denied`, or `not_published` |
 | `ts` | integer | UNIX seconds of attempt |
+
+Both ends of one connection report it, each from its own side. A consumer that
+shows who connected to whom reads an `inbound` event with the two nodes swapped,
+so the same connection reported by both ends with the same result is one
+record. Different results stay separate: the opener may see `allowed` where the
+receiver saw `not_published`. A node sends `dir` only when it is `inbound`.
+The `count` of a record is the number of reports merged into it, so a
+connection that both ends report once counts 2. The server drops an `inbound`
+event whose `peer` is not another node of the network.
 
 Events older than 7 days or more than 60 seconds in the future are dropped
 silently without failing the batch. Result: `{}`. Rate limit: 1 per 5 seconds.
@@ -329,6 +375,128 @@ registration, and updates the peers' maps. The client enters silent mode
 whatever the answer.
 
 Errors: `internal`.
+
+### 6.11 Peer relay methods
+
+Three additive protocol version 2 methods support daemon-hosted peer relays:
+`set_peer_relay` (called only after `watch_netmap` succeeds), `report_paths`,
+and `peer_relay_wake`. Servers MUST NOT push `peer_relays` or
+`peer_relay_punch` before `watch_netmap` succeeds or between consecutive
+`netmap_part` events. Parameter schemas, rate limits, and 0.2.0 fallback
+behavior are specified in [Peer relay](peer-relay.md) section 5 and section 11.
+
+### 6.12 `request_access`
+
+Submits a request from the authenticated node asking an administrator to allow
+outbound access from this node to a destination and port.
+
+Security invariants:
+
+* `request_access` MUST NOT modify the active policy, grant any permission,
+  publish any service, or alter any peer's network map.
+* Approving a request on the administration side MAY only generate a policy
+  proposal that goes through the server's existing human review and approval
+  flow; it MUST NOT apply policy directly.
+* To preserve the minimized network map invariant ([Latchet protocol
+  specification](README.md)), `request_access` MUST NOT reveal whether `target`
+  matches an existing node or custom name in the network. Any syntactically
+  valid `target` is accepted into the `pending` state (subject to rate limits,
+  deduplication, and resource caps) without returning a resolved NodeId or
+  distinguishing existing from non-existent targets.
+
+Parameters:
+
+| Member | Type | Presence | Limits and meaning |
+|---|---|---|---|
+| `target` | string | required | Destination node name (`[a-z0-9-]{1,63}` with no leading or trailing `-`), lowercase DNS/custom name (`1..253` ASCII chars of dot-separated labels `[a-z0-9-]{1,63}` with no leading/trailing `-`, no trailing `.`, where a multi-label name MUST NOT consist solely of digits and dots and its last label MUST NOT be all digits), or NodeId (`64` lowercase hex chars). |
+| `proto` | string | required | `tcp` or `udp` |
+| `port` | integer | required | `1..65535` |
+| `reason` | string | required | Human-readable reason, `1..512` UTF-8 bytes, at least one non-whitespace character, containing no Unicode control characters (`Cc`, including line breaks and ESC), no line or paragraph separators (`U+2028`, `U+2029`), and no Unicode `Bidi_Control` characters (`U+061C`, `U+200E`, `U+200F`, `U+202A..U+202E`, `U+2066..U+2069`). |
+
+Result:
+
+| Member | Type | Meaning |
+|---|---|---|
+| `id` | string | Server-assigned opaque request identifier (`1..64` ASCII chars from `[A-Za-z0-9_-]`) |
+| `status` | string | Always `pending` |
+| `deduplicated` | bool | `true` when an active `pending` request from this node for the same `(target, proto, port)` already existed and was returned instead of creating a new one; `false` when a new request was created |
+| `created_at` | integer | Non-negative UNIX seconds (`>= 0`) when the request was first created |
+| `expires_at` | integer | Non-negative UNIX seconds (`>= created_at`) when an undecided `pending` request expires |
+
+Behaviour:
+
+* **Deduplication**: If the requesting node already has an unexpired `pending`
+  request with the exact same `(target, proto, port)`, the server MUST NOT
+  create a new record. It returns the existing request's `id`, `status`,
+  `created_at`, and `expires_at` with `deduplicated: true`. Deduplication
+  compares the wire `target` string verbatim (not a server-resolved NodeId) so
+  it cannot act as a peer-aliasing oracle.
+* **Per-node rate limit**: At most 5 calls per 10 minutes and 20 calls per 24
+  hours per node. Deduplicated calls count toward the rate limit. Excess calls
+  return `rate_limited` and keep the connection open.
+* **Resource caps**: At most 16 active `pending` requests per node, 256 active
+  `pending` requests per network, and 1000 stored requests per network. When
+  the per-node or per-network pending cap is reached, new (non-deduplicated)
+  requests fail with `resource_limit` and keep the connection open. Decided or
+  expired records beyond the per-network storage cap are pruned oldest-first.
+* **Expiry**: Undecided `pending` requests expire after 7 days (604800 seconds)
+  from `created_at`.
+* **Audit**: Every newly created request (`deduplicated: false`), approval, and
+  denial MUST be recorded in the server's audit log with the request `id`,
+  requester NodeId, `target`, `proto`, `port`, `reason`, outcome, and any
+  administrator `note`.
+* **Client result validation**: The client MUST validate `id`, `status`
+  (`pending`), `created_at >= 0`, and `expires_at >= created_at` in the result.
+  If validation fails, the client MUST reject the response and return a local
+  `internal` error to the caller while keeping the control connection open.
+
+Errors: `invalid_params`, `rate_limited`, `resource_limit`, `unsupported`,
+`unknown_method` (from older servers), `internal`.
+
+### 6.13 `list_access_requests`
+
+Returns the authenticated node's own access requests (active `pending` and
+recent decided or expired requests) so the node can query request status,
+including decisions made while disconnected.
+
+Parameters: `{}`.
+
+Result:
+
+| Member | Type | Meaning |
+|---|---|---|
+| `requests` | array of object | `0..32` access request records belonging to this node only, ordered newest `created_at` first |
+
+Each entry in `requests` is an object:
+
+| Member | Type | Presence | Limits and meaning |
+|---|---|---|---|
+| `id` | string | required | Request identifier (`1..64` ASCII chars from `[A-Za-z0-9_-]`) |
+| `target` | string | required | Requested destination as submitted (validated by section 6.12 rules) |
+| `proto` | string | required | `tcp` or `udp` |
+| `port` | integer | required | `1..65535` |
+| `reason` | string | required | Submitted reason (validated by section 6.12 rules: `1..512` UTF-8 bytes, at least one non-whitespace character, no control, separator, or `Bidi_Control` characters) |
+| `status` | string | required | `pending`, `approved`, `denied`, or `expired` |
+| `note` | string | optional | Optional administrator note (for example a denial reason), `1..256` UTF-8 bytes, at least one non-whitespace character, same disallowed character rules as `reason`; omitted when absent |
+| `created_at` | integer | required | Non-negative UNIX seconds (`>= 0`) when submitted |
+| `expires_at` | integer | required | Non-negative UNIX seconds (`>= created_at`) when the request expires (or expired) |
+| `decided_at` | integer | optional | Non-negative UNIX seconds (`>= 0`) when approved or denied; required for `approved` and `denied`, omitted for `pending` and `expired` |
+
+Behaviour:
+
+* The server MUST return only requests submitted by the authenticated caller's
+  NodeId.
+* Returns at most 32 entries: all active `pending` requests (at most 16), plus
+  the most recent decided or expired requests up to 32 total.
+* Rate limit: 1 per second per connection.
+* **Client result validation**: The client MUST reject a response whose
+  `requests` array exceeds 32 entries or whose any entry violates the length,
+  format, character, timestamp, or `status`/`decided_at` rules above, returning
+  a local `internal` error to the caller while keeping the control connection
+  open.
+
+Errors: `invalid_params`, `rate_limited`, `unsupported`, `unknown_method` (from
+older servers), `internal`.
 
 There are no other control methods. Unknown methods return `unknown_method` and
 keep the connection open; control channels never mutate policy, remove nodes, or
@@ -400,10 +568,81 @@ ticket refreshes or non-peer fields change.
 | `count` | integer | `1..64` | Total parts in sequence |
 | `data` | string | unpadded base64url, at most 700000 decoded bytes (933334 chars) | Raw event JSON payload slice |
 
-Parts `0..count-1` MUST arrive consecutively with no intervening event.
+Parts `0..count-1` MUST arrive consecutively with no intervening event
+(including `peer_relays` and `peer_relay_punch`).
 Concatenating decoded `data` yields one serialized `netmap` or `netmap_delta`
 event payload (at most 32 MiB). Out-of-order, interrupted, >32 MiB, or timed-out
 (30 s) sequences are discarded and trigger `netmap_resync`.
+
+### 7.4 The `access_request_update` event
+
+~~~
+{"event": "access_request_update", "data": {
+  "id": "ar_01j9x7k2m4p8q3r6s5t1v0w2yz",
+  "target": "db",
+  "proto": "tcp",
+  "port": 5432,
+  "status": "denied",
+  "note": "Use db-ro instead",
+  "created_at": 1700000000,
+  "expires_at": 1700604800,
+  "decided_at": 1700000120}}
+~~~
+
+Sent by the server to the requesting node's active control connection when one
+of its access requests leaves the `pending` state. It MUST NOT be sent to any
+other node. The server MUST NOT send `access_request_update` on a connection
+before answering `watch_netmap` (section 6.2), and MUST NOT interleave it
+between frames of a `netmap_part` sequence (section 7.3).
+
+| Member | Type | Presence | Limits and meaning |
+|---|---|---|---|
+| `id` | string | required | Request identifier (`1..64` ASCII chars from `[A-Za-z0-9_-]`) |
+| `target` | string | required | Requested destination as submitted (validated as in section 6.12) |
+| `proto` | string | required | `tcp` or `udp` |
+| `port` | integer | required | `1..65535` |
+| `status` | string | required | `approved`, `denied`, or `expired` (`pending` is rejected as invalid) |
+| `note` | string | optional | Optional administrator note, `1..256` UTF-8 bytes, at least one non-whitespace character, same disallowed character rules as `reason` (section 6.12); omitted when absent |
+| `created_at` | integer | required | Non-negative UNIX seconds (`>= 0`) when submitted |
+| `expires_at` | integer | required | Non-negative UNIX seconds (`>= created_at`) when the request expires |
+| `decided_at` | integer | optional | Non-negative UNIX seconds (`>= 0`) when decided; required for `approved` and `denied`, omitted for `expired` |
+
+Behaviour:
+
+* `approved` means an administrator approved the request and generated a policy
+  proposal; it does not grant access. Traffic is allowed only after the policy
+  proposal is reviewed and applied and the node receives the updated `netmap`.
+* `denied` means an administrator rejected the request.
+* The node records every received `access_request_update` (`approved`,
+  `denied`, or `expired`) in a bounded local cache keyed by `id` (at most 32
+  entries; when full, the oldest entry is evicted first).
+* Push delivery is best-effort while the node is online. A node that was
+  disconnected when a decision happened retrieves the authoritative status via
+  `list_access_requests` (section 6.13).
+* The `data` object is strict: unknown members, invalid lengths, control,
+  separator, or `Bidi_Control` characters, invalid timestamps, or invalid
+  `status`/`decided_at` combinations are protocol violations that close the
+  control connection.
+
+### 7.5 Compatibility with 0.2.0 nodes and servers
+
+Access requests remain inside protocol version 2 (`register.protocol = 2`) with
+deterministic behaviour in both mixed-version directions:
+
+* **0.2.0 node with a new server**: The node registers normally and never calls
+  `request_access` or `list_access_requests`. Because the server sends
+  `access_request_update` only after answering `watch_netmap` and never inside
+  a `netmap_part` sequence (section 7.4), if the server sends one (for example
+  after a node identity previously submitted a request and then downgraded), a
+  0.2.0 node decodes it in its steady-state loop as an unknown event name
+  (section 3.3), ignores it, and keeps the connection open.
+* **New node with a 0.2.0 server**: The node registers normally and all
+  existing methods and events work unchanged. If the user runs
+  `request_access` or `list_access_requests`, the 0.2.0 server replies with
+  `unknown_method` and keeps the connection open (section 8). The node MUST
+  treat `unknown_method` (and `unsupported`) on these two methods as a
+  permanent per-call error without reconnecting and inform the caller that the
+  control server does not support access requests.
 
 ## 8. Rejection and error behaviour
 
@@ -416,7 +655,8 @@ event payload (at most 32 MiB). Out-of-order, interrupted, >32 MiB, or timed-out
 | pre-`register` method other than `register` | `unauthorized`, then close |
 | `register.protocol` differs from the server's version | `version_unsupported` naming the side to upgrade, then close |
 | connection negotiated no `latchet-ctl/1` | close after the TLS handshake without a frame |
-| rate limit exceeded | `rate_limited`, connection stays open |
+| `register` over its source address's limit (not a current node's reconnect) | `rate_limited`, then close |
+| rate limit exceeded for any other request | `rate_limited`, connection stays open |
 | internal server error | `internal` |
 | client sends response or event frame | close connection |
 
@@ -426,6 +666,7 @@ event payload (at most 32 MiB). Out-of-order, interrupted, >32 MiB, or timed-out
 |---|---|
 | TCP connect timeout | 5 s |
 | TLS handshake timeout | 10 s |
+| backup endpoint sticky window / primary probe interval | 5 min / 5 min |
 | maximum frame size | 1 MiB (1048576 bytes) |
 | minimum frame size | 2 bytes |
 | maximum in-flight requests per connection | 64 |
@@ -435,8 +676,14 @@ event payload (at most 32 MiB). Out-of-order, interrupted, >32 MiB, or timed-out
 | liveness idle timeout (no received frame) | 90 s |
 | reconnect delay | 0–5 s initial random, then 1, 2, 4, 8, 16, 32, 60 s (±20% jitter, max 60 s) |
 | ephemeral disconnect grace (non-paused) | 60 s |
-| registration rate limits | 1 per 5 s per connection; 10 per minute per source IP |
+| registration rate limits | 1 per 5 s per connection; 10 per minute per source IP, not counting up to 30 reconnects per minute of each current node; at most 30 lookups per minute per source IP that find no current node |
 | maximum candidates / services per node | 16 / 256 |
 | maximum events per `report_events` batch | 500 |
 | `netmap_resync` rate limit | 1 per second |
 | `netmap_part` count / slice / total / timeout | 64 parts / 700000 bytes (933334 b64url chars) / 32 MiB / 30 s |
+| `request_access` target / reason / id / note max length | 253 / 512 / 64 / 256 bytes |
+| `request_access` rate limit | 5 per 10 minutes and 20 per 24 hours per node |
+| `request_access` caps | 16 pending per node / 256 pending per network / 1000 stored per network |
+| `request_access` default expiry | 7 days (604800 s) |
+| `list_access_requests` max entries / rate limit | 32 entries / 1 per second |
+| node-side cached access request updates | 32 entries |

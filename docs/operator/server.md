@@ -1,14 +1,22 @@
 # Operating the control server
 
+For self-hosted deployments. The hosted service at <https://app.latchet.dev>
+needs none of this.
+
 ## Run a server
 
-The control server is `latchet-server`; the relay that carries traffic when
-two nodes cannot reach each other directly is built into it, or runs on its own
-as `latchet-relay`. Both are in the
-[`latchet-dev/latchet`](https://github.com/latchet-dev/latchet) repository, in
-`crates/latchet-server` and `crates/latchet-relay`. Use the container images `ghcr.io/latchet-dev/latchet-server` and
-`ghcr.io/latchet-dev/latchet-relay` (tagged with the release), or build them
-from that repository:
+The control server is `latchet-server`. The relay carries traffic when two nodes
+cannot reach each other directly. It is built into the server, or runs on its
+own as `latchet-relay`.
+
+Use the official container images `ghcr.io/latchet-dev/latchet-server` and
+`ghcr.io/latchet-dev/latchet-relay` (tagged with the release; amd64, arm64, and
+riscv64). The one-line installer at `https://get.latchet.dev` installs only the
+`latchet` client, not the server or relay. To run bare binaries on a Linux host
+without building from source, extract `/usr/local/bin/latchet-server` (or
+`latchet-relay`) from the matching container image, or build them from the
+[`latchet-dev/latchet`](https://github.com/latchet-dev/latchet) repository
+(`crates/latchet-server` and `crates/latchet-relay`):
 
 ```sh
 cargo build --release -p latchet-server -p latchet-relay
@@ -21,11 +29,22 @@ latchet-server --data /var/lib/latchet init --advertise net.example.com
 latchet-server --data /var/lib/latchet run
 ```
 
-`init` prints the server key and a first join key (`--json` prints them as
-JSON). `--advertise` is the name or address written into join keys; repeat it
-for a standby (see [Running a standby control plane](../reference/cold-standby.md)).
-Open TCP 7300 for the control channel and UDP and TCP 7301 for the built-in
-relay. Run `run` under systemd or another supervisor.
+`init` prints the server key, the first join key ID (`k1`), and the first join
+key (`--json` prints them as `server_key`, `join_key_id`, and `join_key`).
+`--advertise` is the hostname, IP address, or `host:port` written into join
+keys (when the port is omitted, the `--listen` port is used); repeat it for a
+standby (see [Running a standby control plane](../reference/cold-standby.md)).
+
+An unpublished port on a node is unreachable, and access rules decide which
+nodes can reach a published port. A network created by `latchet-server init`
+starts with one allow-all rule (`*` to `*` on all ports) so your first nodes
+can reach each other right away. Before putting production services on the
+network, replace that starting rule with least-privilege rules using
+`admin policy propose` and `admin policy apply` (see
+[Policy guide](../reference/policy-guide.md#self-hosted)).
+
+Open TCP 7300 for nodes to reach the server, and UDP and TCP 7301 for the
+built-in relay. Run `latchet-server run` under systemd or another supervisor.
 
 Make a join key for each node or group of nodes and install the nodes with it
 ([Install a Latchet node](install.md)):
@@ -34,22 +53,45 @@ Make a join key for each node or group of nodes and install the nodes with it
 latchet-server --data /var/lib/latchet admin key create --tags web
 ```
 
+To change the domain suffix that node names live under (default
+`latchet.internal`), run `admin suffix set <suffix>` (for example
+`latchet-server --data /var/lib/latchet admin suffix set int.example.com`).
+Online nodes receive the new suffix automatically in their next network map
+update without restarting.
+
 The administration commands use a local socket in the data directory, so they
 run on the server host, as the user that owns the directory.
 
+To exclude an individual daemon from hosting peer relays, or to toggle peer
+relays for the entire network:
+
+```sh
+latchet-server --data /var/lib/latchet admin node peer-relay <node-name> off
+latchet-server --data /var/lib/latchet admin node peer-relay <node-name> on
+latchet-server --data /var/lib/latchet admin relay peer-relay off
+latchet-server --data /var/lib/latchet admin relay peer-relay on
+```
+
+Excluding a node or disabling peer relays takes effect on online daemons within
+seconds without restarting them. Administrator `on` never overrides a daemon's
+local `latchet set relay off` opt-out.
+
 With Docker Compose, `packaging/docker/compose.yml` runs the server and a
-standalone relay (the relay on the host network). Create the network without the built-in
-relay first, then start both, then register the relay with the `relay-key` line
-it prints:
+standalone relay (on the host network). Create the network without the
+built-in relay, start the server, start the relay with the server key printed
+by `init` and the reachable relay `HOST:PORT`, then register the relay with the
+`relay-key` line it prints:
 
 ```sh
 docker compose -f packaging/docker/compose.yml run --rm server \
     --data /data init --no-relay --advertise net.example.com
 docker compose -f packaging/docker/compose.yml up -d server
-LATCHET_SERVER_KEY=<server key from init> \
+LATCHET_SERVER_KEY='<server-key>' \
+    LATCHET_RELAY_ADVERTISE='net.example.com:7301' \
     docker compose -f packaging/docker/compose.yml up -d relay
+docker compose -f packaging/docker/compose.yml logs relay
 docker compose -f packaging/docker/compose.yml exec server latchet-server \
-    --data /data admin relay add main "$RELAY_KEY" \
+    --data /data admin relay add main '<relay-key>' \
     --udp net.example.com:7301 --tcp net.example.com:7301
 ```
 
@@ -85,7 +127,7 @@ The server owns a data directory (mode `0700`) with these files:
 |---|---|---|
 | `server.key` | 64 lowercase hex characters of the server Ed25519 seed and one `\n` | `0600` |
 | `server.key.next` | Announced next server key and switch time, present while a rotation is scheduled | `0600` |
-| `server.json` | Control-plane state JSON | `0600` |
+| `server.json` | Server state JSON | `0600` |
 | `policy.json` | Active policy document JSON | `0600` |
 | `audit.key` | PKCS#8 Ed25519 key that signs approval log checkpoints | `0600` |
 | `audit-leaves.bin` | Approval log entries, appended in order | `0600` |
@@ -108,7 +150,7 @@ latchet-server --data /var/lib/latchet admin backup --out backup.json
 The bundle (mode `0600`) contains `server.json`, `policy.json`, `server.key`,
 the approval log (`audit.key`, `audit-leaves.bin`, `audit-checkpoint.txt`), and
 `server.key.next` when present. Protect it like `server.key`: anyone who can
-read it can operate as the control plane for the network.
+read it can operate as the control server for the network.
 
 Restore a data directory with the server stopped:
 
@@ -125,7 +167,7 @@ Nodes report observed connection attempts (kept in aggregated form for up to
 7 days). Export those summaries over the local administration socket:
 
 ```sh
-latchet-server --data /var/lib/latchet admin events export --out events.jsonl [--since UNIX_SECS]
+latchet-server --data /var/lib/latchet admin events export --out events.jsonl [--since <unix-seconds>]
 ```
 
 Each line is one JSON object written with mode `0600`:
@@ -143,3 +185,22 @@ Each line is one JSON object written with mode `0600`:
 Only summaries with `last_ts >= since` are written (`since` defaults to `0`).
 Events are self-reported by nodes for observation and policy drafting, not
 authoritative audit records.
+
+## Reviewing access requests
+
+Nodes can ask for access to a port with `latchet request <target>:<port> --reason "..."`.
+A request never changes the active policy. Review pending requests over the
+local administration socket:
+
+```sh
+latchet-server --data /var/lib/latchet admin requests list [--status pending] [--json]
+latchet-server --data /var/lib/latchet admin requests approve <request-id> [--note "..."] [--json]
+latchet-server --data /var/lib/latchet admin requests deny <request-id> [--note "..."] [--json]
+```
+
+`approve` creates a pending policy proposal without applying it; review and
+apply the proposal with `admin policy diff <proposal-id>` and
+`admin policy apply <proposal-id> --yes-i-reviewed <proposal-id>`. `deny`
+notifies the requesting node with any optional `--note`. Every created request,
+approval, and denial is appended to `access-requests-audit.jsonl` in the data
+directory.

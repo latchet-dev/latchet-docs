@@ -19,13 +19,13 @@ big-endian:
 |---|---|---|---|
 | 0 | 12 | signature | `0d 0a 0d 0a 00 0d 0a 51 55 49 54 0a` (`\r\n\r\n\0\r\nQUIT\n`) |
 | 12 | 1 | version and command | `0x21`: version 2, command `PROXY` |
-| 13 | 1 | address family and transport | `0x11`: `AF_INET`, stream |
-| 14 | 2 | length | number of bytes after this field: the 12-byte address block plus TLVs |
-| 16 | 4 | source address | peer's overlay IPv4 address |
-| 20 | 4 | destination address | receiving node's overlay IPv4 address (`0.0.0.0` if unassigned) |
-| 24 | 2 | source port | `0` |
-| 26 | 2 | destination port | overlay port the peer dialled |
-| 28 | `length - 12` | TLVs | see section 2 |
+| 13 | 1 | address family and transport | `0x21`: TCP over IPv6 (address family IPv6, stream) |
+| 14 | 2 | length | number of bytes after this field: the 36-byte address block plus TLVs |
+| 16 | 16 | source address | peer's overlay IPv6 address |
+| 32 | 16 | destination address | receiving node's overlay IPv6 address (`::` if the node has no network map yet) |
+| 48 | 2 | source port | `0` |
+| 50 | 2 | destination port | overlay port the peer dialled |
+| 52 | `length - 36` | TLVs | see section 2 |
 
 `source port` is `0` because a QUIC stream carries no TCP source port. Readers
 MUST reject headers whose declared `length` mismatches the received bytes.
@@ -41,8 +41,8 @@ Each TLV consists of `type u8`, `length u16` (big-endian), and `value` bytes:
 
 A reader MUST accept `0xE1` TLVs in any position among TLVs and ignore unknown
 TLV types as required by PROXY protocol version 2. Maximum `length` is
-`12 + (3 + 63) + 16 * (3 + 63) = 1,134` bytes, bounding total header size to
-1,150 bytes.
+`36 + (3 + 63) + 16 * (3 + 63) = 1,158` bytes, bounding total header size to
+1,174 bytes.
 
 ## 3. Trust
 

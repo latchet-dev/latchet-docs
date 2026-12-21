@@ -102,33 +102,36 @@
     },
     "ios-simulator": {
       "after": {
-        "footprint": 12242,
-        "rss": 106432
+        "footprint": 10322,
+        "rss": 163280
       },
       "connections": {
-        "footprint": 15394,
-        "rss": 111808
+        "footprint": 11298,
+        "rss": 157472
       },
       "harness": {
-        "footprint": 10034,
-        "rss": 147136
+        "footprint": 9538,
+        "rss": 151968
       },
       "idle": {
-        "footprint": 11314,
-        "rss": 105904
+        "footprint": 9890,
+        "rss": 155136
       },
       "peak": {
-        "footprint": 19442,
-        "rss": 123040
+        "footprint": 12978,
+        "rss": 163264
       },
       "settled": {
-        "footprint": 12178,
-        "rss": 102768
+        "footprint": 11842,
+        "rss": 148656
       }
     },
     "memory_first_bench": {
       "bare_tcp_mbit": 7118.2,
       "direct_mbit": 1102.3
+    },
+    "mobile_versions": {
+      "android-arm64-v8a": "0.1.0"
     }
   },
   "node": {
@@ -178,179 +181,179 @@
   "size_impact": {
     "android": {
       "arm64-v8a": {
-        "aar_bytes": 4313466,
-        "apk_with_bytes": 4127959,
+        "aar_bytes": 4651390,
+        "apk_with_bytes": 4429151,
         "apk_without_bytes": 61770,
-        "dex_increment_compressed_bytes": 16568,
-        "dex_increment_uncompressed_bytes": 35232,
-        "increment_bytes": 4066189,
-        "native_so_apk_bytes": 4043936,
-        "native_so_uncompressed_bytes": 4043936
+        "dex_increment_compressed_bytes": 16559,
+        "dex_increment_uncompressed_bytes": 35212,
+        "increment_bytes": 4367381,
+        "native_so_apk_bytes": 4345128,
+        "native_so_uncompressed_bytes": 4345128
       },
       "x86_64": {
-        "aar_bytes": 4313466,
-        "apk_with_bytes": 4644868,
+        "aar_bytes": 4651390,
+        "apk_with_bytes": 5004420,
         "apk_without_bytes": 61770,
-        "dex_increment_compressed_bytes": 16568,
-        "dex_increment_uncompressed_bytes": 35232,
-        "increment_bytes": 4583098,
-        "native_so_apk_bytes": 4560848,
-        "native_so_uncompressed_bytes": 4560848
+        "dex_increment_compressed_bytes": 16559,
+        "dex_increment_uncompressed_bytes": 35212,
+        "increment_bytes": 4942650,
+        "native_so_apk_bytes": 4920400,
+        "native_so_uncompressed_bytes": 4920400
       }
     },
-    "commit": "48aa4b88",
+    "commit": "c3304cbb",
     "go": {
       "darwin-arm64": {
-        "archive_bytes": 12573952,
-        "increment_bytes": 7770576,
-        "stripped_increment_bytes": 5137456,
-        "stripped_with_bytes": 6983106,
-        "stripped_without_bytes": 1845650,
-        "with_bytes": 10491586,
-        "without_bytes": 2721010
+        "archive_bytes": 12279128,
+        "increment_bytes": 8452480,
+        "stripped_increment_bytes": 5860288,
+        "stripped_with_bytes": 7810338,
+        "stripped_without_bytes": 1950050,
+        "with_bytes": 11351074,
+        "without_bytes": 2898594
       },
       "linux-amd64": {
-        "archive_bytes": 10939452,
-        "increment_bytes": 6906611,
-        "stripped_increment_bytes": 6252268,
-        "stripped_with_bytes": 8185872,
+        "archive_bytes": 11322918,
+        "increment_bytes": 7143163,
+        "stripped_increment_bytes": 6485740,
+        "stripped_with_bytes": 8419344,
         "stripped_without_bytes": 1933604,
-        "with_bytes": 9798224,
+        "with_bytes": 10034776,
         "without_bytes": 2891613
       }
     },
     "node": {
       "darwin-arm64": {
         "addon_name": "latchet-node.darwin-arm64.node",
-        "native_addon_bytes": 4413456,
-        "package_tgz_bytes": 2144224,
+        "native_addon_bytes": 4783680,
+        "package_tgz_bytes": 2402844,
         "platform_tag": "darwin-arm64",
-        "unpacked_bytes": 4467866
+        "unpacked_bytes": 4837910
       },
       "linux-x64-gnu": {
         "addon_name": "latchet-node.linux-x64-gnu.node",
-        "native_addon_bytes": 5195864,
-        "package_tgz_bytes": 2458695,
+        "native_addon_bytes": 5343320,
+        "package_tgz_bytes": 2531650,
         "platform_tag": "linux-x64-gnu",
-        "unpacked_bytes": 5250274
+        "unpacked_bytes": 5397934
       }
     },
     "packages": {
-      "go_targz_bytes": 740072,
-      "rust_targz_bytes": 582872,
-      "swift_src_targz_bytes": 31072
+      "go_targz_bytes": 1098656,
+      "rust_targz_bytes": 915089,
+      "swift_src_targz_bytes": 30735
     },
     "python": {
       "manylinux_2_34_x86_64": {
         "native_entries": [
           "latchet/_latchet.abi3.so"
         ],
-        "native_lib_bytes": 5274944,
+        "native_lib_bytes": 5409800,
         "platform_tag": "manylinux_2_34_x86_64",
-        "unpacked_bytes": 5429392,
-        "wheel_bytes": 2466226,
-        "wheel_name": "latchet-0.1.0-cp39-abi3-manylinux_2_34_x86_64.whl"
+        "unpacked_bytes": 5566807,
+        "wheel_bytes": 2540017,
+        "wheel_name": "latchet-0.2.0-cp39-abi3-manylinux_2_34_x86_64.whl"
       }
     },
     "rust": {
       "aarch64-apple-darwin": {
-        "default_increment_bytes": 5773168,
-        "default_with_bytes": 6396000,
-        "default_without_bytes": 622832,
-        "increment_bytes": 3131640,
-        "with_bytes": 3568664,
-        "without_bytes": 437024
+        "default_increment_bytes": 6401072,
+        "default_with_bytes": 7050880,
+        "default_without_bytes": 649808,
+        "increment_bytes": 3496296,
+        "with_bytes": 3933448,
+        "without_bytes": 437152
       },
       "aarch64-pc-windows-msvc": {
-        "default_increment_bytes": 6024704,
-        "default_with_bytes": 6576128,
+        "default_increment_bytes": 6227968,
+        "default_with_bytes": 6779392,
         "default_without_bytes": 551424,
-        "increment_bytes": 3812352,
-        "with_bytes": 4230656,
+        "increment_bytes": 3912704,
+        "with_bytes": 4331008,
         "without_bytes": 418304
       },
       "aarch64-unknown-linux-gnu": {
-        "default_increment_bytes": 6049248,
-        "default_with_bytes": 6676608,
+        "default_increment_bytes": 6266000,
+        "default_with_bytes": 6893360,
         "default_without_bytes": 627360,
-        "increment_bytes": 3297304,
-        "with_bytes": 3752632,
+        "increment_bytes": 3387416,
+        "with_bytes": 3842744,
         "without_bytes": 455328
       },
       "x86_64-pc-windows-msvc": {
-        "default_increment_bytes": 7298048,
-        "default_with_bytes": 7899136,
+        "default_increment_bytes": 7501312,
+        "default_with_bytes": 8102400,
         "default_without_bytes": 601088,
-        "increment_bytes": 4375040,
-        "with_bytes": 4823040,
+        "increment_bytes": 4511744,
+        "with_bytes": 4959744,
         "without_bytes": 448000
       },
       "x86_64-unknown-linux-gnu": {
-        "default_increment_bytes": 6741432,
-        "default_with_bytes": 7409872,
+        "default_increment_bytes": 7003264,
+        "default_with_bytes": 7671704,
         "default_without_bytes": 668440,
-        "increment_bytes": 3743800,
-        "with_bytes": 4240208,
+        "increment_bytes": 3878968,
+        "with_bytes": 4375376,
         "without_bytes": 496408
       }
     },
     "swift": {
       "ios-arm64": {
-        "archive_bytes": 6605632,
-        "increment_bytes": 3522024,
-        "with_bytes": 3554944,
+        "archive_bytes": 6897616,
+        "increment_bytes": 3883112,
+        "with_bytes": 3916032,
         "without_bytes": 32920
       },
       "ios-arm64-simulator": {
-        "archive_bytes": 6561832
+        "archive_bytes": 6857024
       },
       "linux-x86_64": {
-        "archive_bytes": 12412916,
-        "increment_bytes": 4846568,
-        "with_bytes": 4854424,
+        "archive_bytes": 12796446,
+        "increment_bytes": 5084136,
+        "with_bytes": 5091992,
         "without_bytes": 7856
       },
       "macos-arm64": {
-        "archive_bytes": 6576792,
-        "increment_bytes": 4038384,
-        "with_bytes": 4089656,
+        "archive_bytes": 6847936,
+        "increment_bytes": 4401872,
+        "with_bytes": 4453144,
         "without_bytes": 51272
       },
       "x86_64-ios-simulator": {
-        "archive_bytes": 6794832
+        "archive_bytes": 7159680
       }
     },
-    "version": "0.1.0"
+    "version": "0.2.0"
   },
   "sizes": {
     "10": {
       "android": {
-        "pss_after": 30054,
-        "pss_connections": 31246,
-        "pss_harness": 20529,
-        "pss_idle": 26977,
-        "pss_peak": 36406,
-        "pss_settled": 29798,
-        "rss_after": 119716,
-        "rss_connections": 120564,
-        "rss_harness": 107896,
-        "rss_idle": 114964,
-        "rss_peak": 126024,
-        "rss_settled": 119460
+        "pss_after": 28072,
+        "pss_connections": 27212,
+        "pss_harness": 20599,
+        "pss_idle": 25493,
+        "pss_peak": 32244,
+        "pss_settled": 26819,
+        "rss_after": 117976,
+        "rss_connections": 116804,
+        "rss_harness": 108120,
+        "rss_idle": 113760,
+        "rss_peak": 122080,
+        "rss_settled": 116716
       },
       "cli": {
-        "connections": 12124,
-        "idle": 9456,
+        "connections": 12632,
+        "idle": 9912,
         "peak": 28268,
-        "threads_connections": 4,
-        "threads_idle": 3,
+        "threads_connections": 5,
+        "threads_idle": 5,
         "threads_transfer": 4,
         "transfer": 11136
       },
       "go": {
-        "connections": 16616,
-        "control_connections": 6260,
-        "control_idle": 6044,
+        "connections": 15104,
+        "control_connections": 6240,
+        "control_idle": 6016,
         "control_peak": 6264,
         "control_threads_connections": 6,
         "control_threads_idle": 6,
@@ -368,7 +371,7 @@
         "heap_transfer6": 2104,
         "heap_transfer7": 2104,
         "heap_transfer8": 2104,
-        "idle": 13904,
+        "idle": 12468,
         "peak": 22480,
         "threads_connections": 9,
         "threads_idle": 9,
@@ -383,9 +386,9 @@
         "transfer8": 21504
       },
       "kotlin": {
-        "connections": 74620,
-        "control_connections": 59324,
-        "control_idle": 55788,
+        "connections": 76720,
+        "control_connections": 59200,
+        "control_idle": 55840,
         "control_peak": 61848,
         "control_threads_connections": 20,
         "control_threads_idle": 20,
@@ -403,9 +406,9 @@
         "heap_transfer6": 2033,
         "heap_transfer7": 2033,
         "heap_transfer8": 2034,
-        "idle": 69728,
+        "idle": 71932,
         "peak": 78964,
-        "threads_connections": 24,
+        "threads_connections": 25,
         "threads_idle": 25,
         "threads_transfer": 23,
         "transfer": 78964,
@@ -418,9 +421,9 @@
         "transfer8": 87292
       },
       "node": {
-        "connections": 76652,
-        "control_connections": 53328,
-        "control_idle": 51324,
+        "connections": 76672,
+        "control_connections": 53472,
+        "control_idle": 51424,
         "control_peak": 113256,
         "control_threads_connections": 7,
         "control_threads_idle": 7,
@@ -438,7 +441,7 @@
         "heap_transfer6": 2109,
         "heap_transfer7": 2111,
         "heap_transfer8": 1442,
-        "idle": 68648,
+        "idle": 68880,
         "peak": 99232,
         "threads_connections": 10,
         "threads_idle": 10,
@@ -453,9 +456,9 @@
         "transfer8": 112068
       },
       "python": {
-        "connections": 32072,
-        "control_connections": 20152,
-        "control_idle": 19484,
+        "connections": 32152,
+        "control_connections": 20356,
+        "control_idle": 19684,
         "control_peak": 20680,
         "control_threads_connections": 1,
         "control_threads_idle": 1,
@@ -473,7 +476,7 @@
         "heap_transfer6": 2044,
         "heap_transfer7": 1564,
         "heap_transfer8": 1372,
-        "idle": 31324,
+        "idle": 31508,
         "peak": 33896,
         "threads_connections": 5,
         "threads_idle": 5,
@@ -488,9 +491,9 @@
         "transfer8": 35824
       },
       "rust": {
-        "connections": 10736,
-        "control_connections": 3488,
-        "control_idle": 3444,
+        "connections": 10964,
+        "control_connections": 3508,
+        "control_idle": 3464,
         "control_peak": 3860,
         "control_threads_connections": 45,
         "control_threads_idle": 45,
@@ -508,7 +511,7 @@
         "heap_transfer6": 2279,
         "heap_transfer7": 2279,
         "heap_transfer8": 2279,
-        "idle": 10276,
+        "idle": 10316,
         "peak": 21124,
         "threads_connections": 46,
         "threads_idle": 46,
@@ -523,9 +526,9 @@
         "transfer8": 21876
       },
       "swift": {
-        "connections": 27892,
-        "control_connections": 16644,
-        "control_idle": 16268,
+        "connections": 27708,
+        "control_connections": 16712,
+        "control_idle": 16468,
         "control_peak": 17500,
         "control_threads_connections": 1,
         "control_threads_idle": 1,
@@ -543,7 +546,7 @@
         "heap_transfer6": 2167,
         "heap_transfer7": 2167,
         "heap_transfer8": 1495,
-        "idle": 23348,
+        "idle": 23652,
         "peak": 37088,
         "threads_connections": 11,
         "threads_idle": 6,
@@ -752,5 +755,5 @@
       }
     }
   },
-  "version": "latchet 0.1.0 (904ff818)"
+  "version": "latchet 0.2.0 (3f735586)"
 }

@@ -1,7 +1,7 @@
 # Identity and credentials
 
 This document defines how nodes, servers, and relays are identified and how
-they authenticate over TLS 1.3 and join keys. Version 1 uses Ed25519
+they authenticate over TLS 1.3 and join keys. Protocol version 2 uses Ed25519
 signatures; certificates are containers for bare Ed25519 public keys.
 
 ## 1. Key material
@@ -32,7 +32,8 @@ A node's NodeId is its 32-byte Ed25519 public key.
 
 A NodeId is self-certifying: protocol messages naming a NodeId are trusted only
 after verifying a signature or authenticated TLS channel for that public key.
-Names, tags, and overlay addresses are server-assigned labels.
+Names and tags are server-assigned labels. The overlay address is derived from
+the key (section 5).
 
 ## 3. Node names
 
@@ -49,14 +50,21 @@ appending `-2`, `-3`, up to `-99` (truncating the base if needed to stay within
 custom service label under the network suffix counts as occupied. In a locked
 network, any collision fails with `name_taken` and no suffix is appended.
 
-A registered node's name is fixed for the lifetime of its key; subsequent
-`register` requests carrying a different `name` ignore it and return the
-assigned name.
+A registered node's name is fixed for the lifetime of its key. A later
+`register` request that carries a different `name` ignores it and returns the
+assigned name, so a node that reconnects cannot rename itself.
+
+In an unlocked network the server may assign a different name than the one
+requested (`web` becomes `web-2`), and the node logs a warning naming both.
 
 ### 3.1 The network suffix
 
-The network suffix is the DNS zone carried in `network.suffix` (at least two
-lowercase DNS labels, at most 253 bytes).
+The network suffix is the DNS zone carried in `network.suffix`: lowercase DNS
+labels, at most 253 bytes. The suffix is either two or more labels, or one label
+that contains a hyphen or a digit (every ASCII top-level domain is letters only,
+so such a label never collides with one). The control plane checks this when it
+sets the suffix; a node accepts the suffix it receives and applies no stricter
+check, so a network that already uses another single-label suffix keeps working.
 
 ## 4. Tags
 
@@ -67,18 +75,12 @@ tags. Tags are assigned on initial registration of a NodeId and remain fixed
 across reconnects (an already-registered node MUST NOT send `join_secret` on
 subsequent `register` calls, see [Control channel](control.md) section 6.1).
 
-## 5. Overlay addresses
+## 5. Overlay address
 
-### 5.1 IPv4 overlay address
-
-Each node is assigned one unique dotted-decimal IPv4 overlay address within the
-network's overlay CIDR. The address stays bound to the registered NodeId until
-the node is removed or expires; exhaustion returns `resource_limit`.
-
-### 5.2 IPv6 overlay address
-
-Every node also has a deterministic ULA IPv6 overlay address derived from the
-16-byte raw network ID and the node's 32-byte public key:
+Every node has exactly one network-wide address: a deterministic ULA IPv6
+address derived from the 16-byte raw network ID and the node's 32-byte public
+key. The server assigns no address of its own. The address stays the same for
+as long as the node keeps its key and the network keeps its ID:
 
 * **Network prefix:** byte `0xfd` followed by the first 40 bits of
   `SHA-256("latchet overlay-ip6 network prefix v1" || network_id[16])` (`/48`).
@@ -86,7 +88,7 @@ Every node also has a deterministic ULA IPv6 overlay address derived from the
   `SHA-256("latchet overlay-ip6 node suffix v1" || node_key[32])`.
 * **In the map:** carried in `self.ip6` and `peers[].ip6`. Receivers MUST
   recompute and reject mismatches
-  ([Network map](netmap.md) section 6, check 10).
+  ([Network map](netmap.md) section 6, check 9).
 * **Collisions:** registration rejects keys whose derived suffix collides with
   an existing node (`invalid_argument`).
 
@@ -138,10 +140,11 @@ encodes to the 213-character token shown at the top of section 6.1. Nodes dial
 ### 6.2 Full and short join keys
 
 * Servers store only `SHA-256(decoded secret)` and verify in constant time.
-* A join key fixes `tags`, `ephemeral`, `ttl` (the key's lifetime from creation; a node it admits expires at
-  `first_registration + ttl`), `max_uses`
-  (`1` when non-reusable), and optional `delegable` scope (`tags`, `max_ttl`,
+* A join key fixes `tags`, `ephemeral`, `ttl`, `max_uses` (`1` when
+  non-reusable), and an optional `delegable` scope (`tags`, `max_ttl`,
   `max_children`).
+* `ttl` is the key's lifetime from creation. A node the key admits expires at
+  `first_registration + ttl`.
 * Only new NodeId registrations consume a use (`ephemeral: true` in `register` is
   advisory; server policy determines ephemerality).
 * Delegated tokens minted via `mint_child_key` ([Control channel](control.md) section
@@ -154,7 +157,7 @@ Errors: `join_secret_invalid`, `join_secret_expired`, `join_secret_revoked`,
 
 ### 6.3 Disconnect, logout, and removal
 
-* Disconnecting keeps persistent membership and assigned overlay address.
+* Disconnecting keeps persistent membership.
 * `logout` marks persistent nodes offline and deletes ephemeral memberships
   immediately; un-graceful ephemeral disconnects expire after 60 seconds unless
   paused via `pause`.
@@ -181,11 +184,16 @@ latchet1_aebagbafaydqqcikbmga2dqpca.lropxugvofkmpwcqqufmu5pmde.join.example.com
 
 #### Discovery document
 
-Fetched via `GET https://<domain>/.well-known/latchet-join HTTP/1.1` (`Host:
-<domain>`, `Connection: close`, TLS 1.3 only, no ALPN, no early data, 10-second
-deadline, no redirects, no `Transfer-Encoding`, status line + headers <= 16 KiB /
-64 lines, status `200` only, body <= 64 KiB matching `Content-Length` if set).
-WebPKI CA verification is not performed for this fetch; authenticity rests on the
+Fetched via `GET https://<domain>/.well-known/latchet-join HTTP/1.1` with these
+rules:
+
+* `Host: <domain>` and `Connection: close`.
+* TLS 1.3 only, no ALPN, no early data.
+* 10-second deadline, no redirects, no `Transfer-Encoding`.
+* Status line and headers at most 16 KiB and 64 lines; status `200` only.
+* Body at most 64 KiB, matching `Content-Length` if set.
+
+WebPKI CA verification is not performed for this fetch. Authenticity rests on the
 key fingerprint and Ed25519 signature:
 
 | Member | Type | Meaning |
