@@ -185,7 +185,9 @@ Run `latchet doctor --connect <peer>:<port>` and check:
 
 * **`policy`**: rules active on this node.
 * **`connect:<peer>:<port>`**: separates `policy_denied` (no allow rule) from
-  `port_not_published` (target has not published the port). **`services`** counts
+  `port_not_published` (target has not published the port). A peer that no
+  rule connects to this node is not listed, and reports `not_found`.
+  **`services`** counts
   the ports the policy denies and fails only for the other errors.
 * Check the active policy rules on the **Access** tab of the panel at
   <https://app.latchet.dev> (or, on a self-hosted control host, run
@@ -295,13 +297,15 @@ for this node. Do not work around a denial by opening a local port or a tunnel.
 
 ### `not_found`
 
-**When it appears.** A name or id does not exist. A proxy or routed dial also
-uses it when the target is not a member and no route covers it.
+**When it appears.** A name or id does not exist, or no rule connects this node
+and that peer in either direction, so the peer is not visible to it. A proxy or
+routed dial also uses it when the target is not a member and no route covers it.
 
 **How to confirm.** Run `latchet peers --json`, `latchet routes --json` and
 ask the operator to list policy proposals or join keys for the object you meant.
 
-**What to do.** Correct the name or the id. For a routed target, ask for a route
+**What to do.** Correct the name or the id, or ask an administrator to allow the
+access. For a routed target, ask for a route
 that names it; never fall back to the host's own network.
 
 ### `name_taken`
@@ -645,8 +649,9 @@ limit of the delegable key.
 
 ### `policy_denied`
 
-**When it appears.** The policy does not allow this source, destination and port.
-A routed dial also reports it when no route of this node covers the target and
+**When it appears.** The policy does not allow this source, destination and port,
+and another rule or route makes the destination visible to the source (otherwise
+the dial reports [`not_found`](#not_found)). A routed dial also reports it when no route of this node covers the target and
 port.
 
 **How to confirm.** Run `latchet events --json`; denied accesses appear with
@@ -1155,6 +1160,16 @@ answered and the time it took, or lists the probes that failed.
 
 **What to do.** Start the relay, or allow outbound UDP to it. A network without a
 reachable relay still works for peers that have a direct path.
+
+### relay-route
+
+**When it appears.** Only as a `warn`, when the node uses TUN and the user
+running doctor may not mark sockets. The relay probe then goes through the
+tunnel, so its result may differ from what the daemon sees.
+
+**How to confirm.** Run `sudo latchet doctor --json`; the check is gone.
+
+**What to do.** Go by the result of the run with `sudo`.
 
 ### path
 

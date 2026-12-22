@@ -178,9 +178,9 @@ Parameters:
 | `join_secret` | string | optional | `s` member of a join key; required for unknown or removed NodeIds, forbidden for already-registered NodeIds |
 | `name` | string | optional | Requested node name (1..63 DNS label chars); ignored when already registered |
 | `hostname` | string | required | OS host name, 1..253 printable ASCII (`0x21..0x7E`), informational |
-| `os` | string | required | Recommended `linux`, `macos`, `windows`, `other`, 1..32 printable ASCII, informational |
-| `arch` | string | required | Recommended `x86_64`, `aarch64`, `armv7`, `x86`, `other`, 1..32 printable ASCII, informational |
-| `version` | string | required | Client software version, 1..64 printable ASCII, informational |
+| `os` | string | required | One of `linux`, `macos`, `windows`, `other`; any other value is `invalid_request`. Informational |
+| `arch` | string | required | One of `x86_64`, `aarch64`, `armv7`, `x86`, `other`; any other value is `invalid_request`. Informational |
+| `version` | string | required | Client software version, 1..32 printable ASCII characters without spaces, informational |
 | `ephemeral` | bool | optional | Advisory; the server determines ephemerality from the join key |
 | `protocol` | integer | required | The protocol version the client speaks; `2` |
 
@@ -497,6 +497,23 @@ Behaviour:
 
 Errors: `invalid_params`, `rate_limited`, `unsupported`, `unknown_method` (from
 older servers), `internal`.
+
+### 6.14 `accept_route_standby`
+
+Asks for the standby routers of each route ([Policy](policy.md) section 7.1) in
+the maps of this connection. Parameters: `{}`. Result: `{}`.
+
+* From the response on, every `routes_out` entry of a map sent on this
+  connection carries its `standby` routers ([Network map](netmap.md) section
+  1.1). A connection that never calls it receives no `standby` member, so a
+  node that does not know the member keeps decoding its maps.
+* A node calls it once per connection, before `watch_netmap`, so the first map
+  already carries the standby routers. It does not wait for the answer: the
+  answer to `watch_netmap` follows it.
+* An older server answers `unknown_method` and keeps the connection open; the
+  node then uses `via` alone.
+
+Errors: `invalid_params`, `unknown_method` (from older servers).
 
 There are no other control methods. Unknown methods return `unknown_method` and
 keep the connection open; control channels never mutate policy, remove nodes, or
