@@ -129,6 +129,9 @@ every reply is no larger than its triggering request:
 | `NAT_PROBE` | 26 or 38 | `NAT_PROBE_ECHO` | 19 |
 | `SEND` | `50..1399` | `PEER_GONE` | 49 |
 
+Per-source limits count an IPv6 address as its /64, and an IPv4-mapped address
+as the IPv4 address.
+
 ## 4. Cookie
 
 ~~~
@@ -164,6 +167,7 @@ unsigned `CHALLENGE` and `KEEPALIVE_ACK` addresses for reflexive discovery). On
 `AUTH_ERR`, nodes close the relay association, back off **2 seconds**, and retry
 from `HELLO`. Re-authenticating from a new source replaces the previous session
 for `(net, node)`.
+The new session continues with the rate limit budgets the previous one had left.
 
 ## 6. Ticket
 
@@ -191,6 +195,9 @@ Authenticated sessions expire 60 seconds after the last valid client frame or
 at `ticket.exp`, whichever arrives first. `keepalive_secs` in `AUTH_OK` (`1..60`,
 default `5`) sets the relay's announced keepalive cadence.
 
+* A session may re-authenticate with `AUTH` in a burst of 5, then once per
+  second; platform and peer relays drop further `AUTH` messages on it
+  unanswered.
 * `SEND` requires an authenticated session. Matching active sessions in the
   same `net` receive opaque `RECV` (`0x27`); absent peers trigger `PEER_GONE`
   with the `SEND` nonce and `dst` (at most 1/s per `(src, dst)` and 10/s per
@@ -231,3 +238,6 @@ receives `CHALLENGE`, `AUTH_OK`, `AUTH_ERR`, `RECV`, `PEER_GONE` and
 `KEEPALIVE_ACK`. `NAT_PROBE` is refused (section 7.1), and `NAT_PROBE_ECHO` and
 `TRANSIT` never appear on it. Authenticated UDP and TCP sessions for the same
 `(net, node)` replace one another on new `AUTH`.
+
+The relay closes a fallback connection that has not authenticated within
+10 seconds, and one that does not take a frame it is sending within 10 seconds.

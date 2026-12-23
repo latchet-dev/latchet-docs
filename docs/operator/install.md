@@ -67,7 +67,7 @@ There, write `sudo /usr/local/bin/latchet` where this page says `sudo latchet`.
 | `--gateway` | Let this node serve public ingress on ports below 1024. |
 | `--ephemeral` | Keep the node identity in memory only. Use it with an ephemeral join key. |
 | `--network <network>` | Preselect the network on the confirmation page. The panel's install command includes it. |
-| `--version <version>` | Install that release, such as `0.2.4` or `v0.2.4`, instead of the latest. |
+| `--version <version>` | Install that release, such as `0.2.5` or `v0.2.5`, instead of the latest. |
 | `-h`, `--help` | List the options. |
 
 With `--user`, the node starts when you log in: a systemd user service on
@@ -263,10 +263,13 @@ that directory first.
 
 Declare exposed services, local forwards, and router consent through environment
 variables (`LATCHET_EXPOSE`, `LATCHET_FORWARD`, `LATCHET_ROUTER`) or a mounted
-config file (`LATCHET_CONFIG`):
+config file (`LATCHET_CONFIG`). To reach another container by name, `app` in this
+example, put both on the same Docker network:
 
 ~~~sh
-docker run -d --name latchet --restart unless-stopped \
+docker network create web
+docker network connect web app
+docker run -d --name latchet --restart unless-stopped --network web \
     --read-only --cap-drop ALL --security-opt no-new-privileges:true \
     -e LATCHET_JOIN \
     -e LATCHET_NAME=web \
@@ -437,6 +440,22 @@ restarts, restart attached `service:latchet` containers after restarting
 
 See [Run a Latchet node in Kubernetes](kubernetes.md).
 
+## Install only the command-line tool
+
+To get the `latchet` program without a background service or a browser login,
+for example to join a network on your own server, download the archive yourself:
+
+~~~sh
+curl -fsSLO https://get.latchet.dev/<version>/latchet-linux-amd64.tar.gz
+tar -xzf latchet-linux-amd64.tar.gz latchet
+sudo install -m 755 latchet /usr/local/bin/latchet
+~~~
+
+Archives are named `latchet-<system>-<architecture>.tar.gz`: `linux` or `darwin`,
+then `amd64`, `arm64` or, on Linux only, `riscv64`. On Alpine, use the
+`-musl` archives. [Verify a release package](../verify.md) shows how to check a
+download before you unpack it.
+
 ## Verify the download
 
 The installer checks the SHA-256 checksum before it unpacks anything. It also
@@ -511,7 +530,7 @@ remove the installed files by hand:
 
 * **Linux (system):** `sudo systemctl disable --now latchet.service 2>/dev/null || true`, then remove `/etc/systemd/system/latchet.service`, `/etc/systemd/system/latchet.service.d`, `/usr/local/bin/latchet`, and (if purging) `/var/lib/latchet` and `/etc/latchet`, followed by `sudo systemctl daemon-reload`.
 * **Linux (`--user`):** `systemctl --user disable --now latchet.service 2>/dev/null || true`, then remove `~/.config/systemd/user/latchet.service`, `~/.local/bin/latchet`, and (if purging) `~/.latchet`.
-* **macOS (system):** `sudo launchctl bootout system/com.latchet.daemon 2>/dev/null || true`, then remove `/Library/LaunchDaemons/com.latchet.daemon.plist`, `/usr/local/bin/latchet`, and (if purging) `/var/lib/latchet`, `/etc/latchet`, and `/var/log/latchet.log`.
+* **macOS (system):** `sudo launchctl bootout system/com.latchet.daemon 2>/dev/null || true`, then remove `/Library/LaunchDaemons/com.latchet.daemon.plist`, `/Library/Latchet`, `/usr/local/bin/latchet`, and (if purging) `/var/lib/latchet`, `/etc/latchet`, and `/var/log/latchet.log`.
 * **macOS (`--user`):** `launchctl bootout "gui/$(id -u)/com.latchet.agent" 2>/dev/null || true`, then remove `~/Library/LaunchAgents/com.latchet.agent.plist`, `~/.local/bin/latchet`, and (if purging) `~/.latchet`.
 * **Windows (system, elevated PowerShell):** `Stop-ScheduledTask -TaskName Latchet -ErrorAction SilentlyContinue; Unregister-ScheduledTask -TaskName Latchet -Confirm:$false -ErrorAction SilentlyContinue`, stop any running `latchet` process, remove any NRPT rules matching `latchet*: managed rule*` and the `# latchet*: managed host names` block from `%SystemRoot%\System32\drivers\etc\hosts`, and remove `%ProgramFiles%\Latchet` (keep its `state` subfolder if you want to preserve node identity).
 * **Windows (`-User`):** stop any running `%LOCALAPPDATA%\Latchet\latchet.exe` process, restore your browser proxy settings if they still point to `http://127.0.0.1:7378/latchet/proxy.pac`, and remove `%LOCALAPPDATA%\Latchet` (keep its `state` subfolder if you want to preserve node identity).
