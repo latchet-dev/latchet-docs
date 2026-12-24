@@ -125,7 +125,7 @@ Failure:
 * Permanent failures (stop retrying): `join_secret_invalid`,
   `join_secret_expired`, `join_secret_revoked`, `join_secret_exhausted`,
   `invalid_join_token`, `node_removed`, `node_expired`, `node_limit`,
-  `version_unsupported`, `name_taken`.
+  `version_unsupported`, `name_taken`, `node_key_in_use`.
 * Transient failures (retry per section 4.4): `internal`, `rate_limited`,
   `resource_limit`, `control_unavailable`, and TCP/TLS errors.
 
@@ -196,9 +196,10 @@ Result:
 | `network` | object | `{"id": <22 base64url chars>, "suffix": <string>}`, both required |
 | `expires_at` | integer or null | UNIX seconds of node expiry, or null |
 | `notice` | string | Optional. One line for the person who runs the node, for example that the node's protocol version will stop being supported. A node shows it in `latchet status` (the `notice` member of `--json`). At most 512 bytes of printable characters: a notice that is longer, or contains a control character (a line break, an escape sequence), is dropped whole and shown as nothing. A self-hosted server leaves it out |
+| `network_name` | string | Optional. What people call the network, for a client to show; it can differ from the suffix and never takes part in name lookup. At most 128 bytes of printable characters, otherwise it is dropped whole. A changed name arrives with the next `register`. A self-hosted server leaves it out |
 | `control_endpoints` | array of string | Optional. The control endpoints (`host:port`, validated like `u` in [Identity and credentials](identity.md) section 6.1) the node keeps for reconnecting, in the order to try them. `1..5` entries; a list that is empty, too long or has an invalid entry is ignored whole |
 
-Both optional members are ordinary result members: a node that does not know
+The optional members are ordinary result members: a node that does not know
 them ignores them, and a server that does not send them changes nothing.
 
 A node keeps the control endpoints in its state file, the one that answered
@@ -236,8 +237,13 @@ Behaviour:
 
 Errors: `version_unsupported`, `join_secret_invalid`, `join_secret_expired`,
 `join_secret_revoked`, `join_secret_exhausted`, `node_removed`,
-`node_expired`, `node_limit`, `name_taken`, `invalid_params`, `rate_limited`,
-`resource_limit`, `unauthorized`, `internal`.
+`node_expired`, `node_limit`, `name_taken`, `node_key_in_use`, `invalid_params`,
+`rate_limited`, `resource_limit`, `unauthorized`, `internal`.
+
+`node_key_in_use` means the node key is registered in a different network. A
+control plane that holds one network never sends it. Releases up to 0.2.5 do
+not know the code: they treat it as transient and keep retrying, so a control
+plane should answer those nodes with `name_taken` and the same hint.
 
 ### 6.2 `watch_netmap`
 
@@ -530,6 +536,24 @@ the maps of this connection. Parameters: `{}`. Result: `{}`.
   node then uses `via` alone.
 
 Errors: `invalid_params`, `unknown_method` (from older servers).
+
+### 6.15 `accept_shared_peers`
+
+Tells the control plane that this node understands peers of other networks
+([Sharing a node](sharing.md)). Parameters: `{}`. Result: `{}`.
+
+* A node calls it once per connection, before `watch_netmap`, and does not wait
+  for the answer.
+* Only a connection that called it receives a peer or relay marked `shared`, or
+  a relay ticket with `xn`.
+* The control plane remembers the declaration for the node. `watch_netmap` on a
+  connection that did not call it clears it. A call that failed is not a missing
+  call: the control plane tries to record it again at `watch_netmap`.
+* The declaration shares nothing. Only an administrator can share a node.
+* A control plane that serves one network, like `latchet-server`, and an older
+  one answer `unknown_method` and keep the connection open.
+
+Errors: `invalid_params`, `unknown_method`.
 
 There are no other control methods. Unknown methods return `unknown_method` and
 keep the connection open; control channels never mutate policy, remove nodes, or

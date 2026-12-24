@@ -72,7 +72,7 @@ There, write `sudo /usr/local/bin/latchet` where this page says `sudo latchet`.
 | `--gateway` | Let this node serve public ingress on ports below 1024. |
 | `--ephemeral` | Keep the node identity in memory only. Use it with an ephemeral join key. |
 | `--network <network>` | Preselect the network on the confirmation page. The panel's install command includes it. |
-| `--version <version>` | Install that release, such as `0.2.5` or `v0.2.5`, instead of the latest. |
+| `--version <version>` | Install that release, such as `0.2.6` or `v0.2.6`, instead of the latest. |
 | `-h`, `--help` | List the options. |
 
 With `--user`, the node starts when you log in: a systemd user service on
@@ -545,11 +545,13 @@ remove the installed files by hand:
 
 # Latchet for Android
 
-On Android 10 or later, open [GitHub Releases](https://github.com/latchet-dev/latchet-android/releases) and download `latchet-arm64-v8a.apk` for a 64-bit ARM phone or `latchet-x86_64.apk` for x86_64. If unsure, choose `latchet-universal.apk`. Open the APK. If Android asks, allow your browser to install apps from this source. You can turn that permission off after installation.
+On Android 10 or later, download the [latest APK](https://get.latchet.dev/android/latchet.apk) and open it. Smaller APKs for a single processor type are on [GitHub Releases](https://github.com/latchet-dev/latchet-android/releases). If Android asks, allow your browser to install apps from this source. You can turn that permission off after installation.
 
-Sign in and confirm the phone in your browser, scan a QR code or paste a join key. Allow the VPN when Android asks. Use the switch to disconnect and reconnect.
+Sign in and confirm the device in your browser, scan a QR code or paste a join key. Allow the VPN when Android asks. Use the switch to disconnect and reconnect.
 
-Open a private service by its full network name in your browser. Only the local Latchet address block and private IPv4 routes use the VPN. Other names use the phone’s resolver. Apps with their own encrypted DNS can bypass private name resolution. Access rules still apply.
+Open a private service by its full network name in your browser. Only the local Latchet address block and private IPv4 routes use the VPN. Other names use the device’s resolver. Apps with their own encrypted DNS can bypass private name resolution. Access rules still apply.
+
+If the network has an approved [exit node](reference/recipe-full-tunnel-linux.md), the app shows **Use exit node**. Turn it on to send all IPv4 traffic through it. The local network stays reachable, and IPv6 is blocked while it is on so that nothing goes around the exit node. Site names are still looked up by the network the device is on.
 
 
 <!-- source: https://docs.latchet.dev/operator/kubernetes.md -->
@@ -1375,9 +1377,9 @@ then start the server:
 
 ```sh
 docker run --rm -v latchet-server-data:/data \
-    ghcr.io/latchet-dev/latchet-server:0.2.5 --data /data init --advertise net.example.com
+    ghcr.io/latchet-dev/latchet-server:0.2.6 --data /data init --advertise net.example.com
 docker run -d --name latchet-server --restart unless-stopped --network host \
-    -v latchet-server-data:/data ghcr.io/latchet-dev/latchet-server:0.2.5
+    -v latchet-server-data:/data ghcr.io/latchet-dev/latchet-server:0.2.6
 ```
 
 The image runs as uid `10001`. To bind-mount a host directory instead of a named
@@ -1479,6 +1481,29 @@ docker compose -f packaging/docker/compose.yml exec server latchet-server \
 [Operating a relay](operator/relay.md) covers relays behind NAT, standalone relays and
 moving a relay.
 
+## Upgrade the server
+
+Upgrade nodes that run 0.2.3 or older first, by running the installer again
+([Install a Latchet node](operator/install.md)). These releases lose every connection that
+uses the built-in relay when the server restarts with a new relay key, and get it
+back only after the nodes at both ends are restarted or upgraded. Server releases
+up to 0.2.5 create a new relay key at every start; later ones keep it in the data
+directory.
+
+Then [make a backup](operator/server.md#backup-and-restore) and start the new release on the same
+data directory. With the container image:
+
+```sh
+docker pull ghcr.io/latchet-dev/latchet-server:0.2.6
+docker stop latchet-server
+docker rm latchet-server
+docker run -d --name latchet-server --restart unless-stopped --network host \
+    -v latchet-server-data:/data ghcr.io/latchet-dev/latchet-server:0.2.6
+```
+
+Nodes reconnect on their own. Upgrade standalone relays at the same time; they
+keep their key.
+
 ## Open-file limit
 
 The default open-file limit of 1024 caps a network at roughly 900 concurrent
@@ -1508,6 +1533,7 @@ The server owns a data directory (mode `0700`) with these files:
 |---|---|---|
 | `server.key` | 64 lowercase hex characters of the server Ed25519 seed and one `\n` | `0600` |
 | `server.key.next` | Announced next server key and switch time, present while a rotation is scheduled | `0600` |
+| `relay.key` | Key of the built-in relay: 64 lowercase hex characters and one `\n`. Created on first start | `0600` |
 | `server.json` | Server state JSON | `0600` |
 | `policy.json` | Active policy document JSON | `0600` |
 | `audit.key` | PKCS#8 Ed25519 key that signs approval log checkpoints | `0600` |
@@ -1530,8 +1556,10 @@ latchet-server --data /var/lib/latchet admin backup --out backup.json
 
 The bundle (mode `0600`) contains `server.json`, `policy.json`, `server.key`,
 the approval log (`audit.key`, `audit-leaves.bin`, `audit-checkpoint.txt`), and
-`server.key.next` when present. Protect it like `server.key`: anyone who can
-read it can operate as the control server for the network.
+`server.key.next` when present. The built-in relay's `relay.key` is not
+included: a server restored into an empty directory creates a new one. Protect
+the bundle like `server.key`: anyone who can read it can operate as the control
+server for the network.
 
 Restore a data directory with the server stopped:
 
@@ -2120,3 +2148,97 @@ information and what to do about it.
 - The rule files list names and networks, never keys.
 - The lists reach a proxy app only when it fetches them, so a new name can take
   the app's refresh interval to appear there.
+
+
+<!-- source: https://docs.latchet.dev/reference/cold-standby.md -->
+
+# Running a standby control plane
+
+This page applies to **self-hosted** `latchet-server` deployments (hosted
+networks at `https://app.latchet.dev` manage control-plane availability for
+you). It describes **cold standby**: one primary `latchet-server` runs, a
+second machine holds a restored copy, and an operator switches them manually.
+
+**At most one control plane may serve a network at any time.** Running two
+servers from copies of the same data splits the network and causes peer and
+policy divergence. Confirm the primary is stopped before starting the standby.
+
+## The two commands
+
+- `latchet-server --data <dir> admin backup --out <file>`: creates one consistent
+  JSON backup bundle (mode `0600`) over the running server's local admin socket.
+  Protect it like `server.key`.
+- `latchet-server --data <dir> restore --from <file>`: restores the data directory
+  with the server stopped (pass `--force` to overwrite a non-empty directory).
+
+## Periodic backup
+
+Run on the primary while it serves:
+
+```sh
+latchet-server --data /srv/latchet admin backup --out /backups/latchet-backup.json
+```
+
+Store backups off-host with mode `0600` and keep multiple copies.
+
+## Restore on the standby machine
+
+Keep the standby on the same binary version as the primary and restore
+periodically:
+
+```sh
+# on the standby: nothing may be running from this directory
+latchet-server --data /srv/latchet-standby restore --from /backups/latchet-backup.json
+```
+
+Use an empty directory or `--force` so stale files do not remain.
+
+## Starting the standby after the primary fails
+
+1. **Confirm the primary is stopped.** Stop its service and verify nothing
+   listens on its control port.
+2. **Start the standby on the restored directory:**
+
+   ```sh
+   latchet-server --data /srv/latchet-standby run
+   ```
+
+3. **Wait for nodes to reconnect.** Registered nodes keep their identity and
+   try all advertised control addresses automatically. Check progress with
+   `latchet-server --data /srv/latchet-standby admin stats`.
+
+After the switch, point periodic backups at the new active server.
+
+## Bringing the old primary back
+
+1. Keep the old primary stopped and clear its data directory.
+2. Take a fresh backup on the currently serving standby:
+
+   ```sh
+   latchet-server --data /srv/latchet-standby admin backup --out /backups/latchet-now.json
+   ```
+
+3. Restore it onto the old primary:
+
+   ```sh
+   latchet-server --data /srv/latchet restore --from /backups/latchet-now.json
+   ```
+
+4. Either leave it as the new cold standby, or stop the current server before
+   starting the old primary.
+
+If startup logs a warning that the server is running on a different address than
+its state records, stop and confirm no other server is still running.
+
+## Advertising multiple control addresses
+
+Pass multiple `--advertise` flags when initializing so minted join keys carry
+both the primary and standby addresses:
+
+```sh
+latchet-server --data /srv/latchet init --advertise primary.example.net --advertise standby.example.net
+```
+
+For server setup and relay deployment, see
+[Operate a Latchet server](operator/server.md) and
+[Operate a Latchet relay](operator/relay.md).

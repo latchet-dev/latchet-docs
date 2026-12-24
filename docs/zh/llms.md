@@ -1,4 +1,4 @@
-<!-- source-sha256: ff385646ea1aac6c12245f088e709ad448a4bde5468c3c6266ed77d885839aec -->
+<!-- source-sha256: 0fd662c48f1f639b71c8d0a713c1205c8b1b97230d6ffdd5aa9cd024daa2fa84 -->
 # Latchet
 
 > Latchet 给应用和 AI Agent 提供私有网络。进程引入库就能加入一个端到端加密的网络。没发布的端口访问不到，已发布的端口谁能访问由网络策略决定。不需要 root、虚拟网卡或公网端口。
@@ -14,7 +14,7 @@
 ## 运维
 
 - [安装 Latchet 节点](operator/install.md)：用安装脚本，在浏览器里确认后把 Linux、macOS 或 Windows 主机接入网络；无人值守时用加入密钥。
-- [Android 版 Latchet](operator/android.md)：安装 APK，加入网络，通过手机的 VPN 访问私网服务。
+- [Android 版 Latchet](operator/android.md)：安装 APK，加入网络，通过系统 VPN 访问私网服务。
 - [在 Kubernetes 里运行节点](operator/kubernetes.md)：用 Helm 或一份清单在集群里跑一个节点。
 - [Kubernetes operator](operator/kubernetes-operator.md)：发布 Service，注入 sidecar，从集群访问私网节点，用 Connector 提供路由。
 - [接入 AWS VPC](operator/aws-vpc.md)：用 Terraform 在 VPC 里放一个小路由节点，让其他节点按策略访问那里的私有地址。
@@ -29,4 +29,5 @@
 - [冷备控制面（自建服务端）](reference/cold-standby.md) · [错误码说明](reference/error-codes.md) · [故障排查](troubleshooting.md)
 - [校验发布包](verify.md) · [校验审批日志](audit.md) · [接口稳定性](stability.md) · [威胁模型](threat-model.md)
 - [集成后体积与内存开销](resource-usage.md)：按语言和平台实测，接入 Latchet 后增加的体积，以及空闲和 100 条连接时增加的内存。
+- [共享节点](spec/sharing.md)：让另一个网络访问这个网络里的一个节点，只开放指定的端口。
 - [多副本服务](spec/multi-replica-services.md)：多个节点共用一个服务名。新连接会选取可用副本。
