@@ -67,7 +67,7 @@ There, write `sudo /usr/local/bin/latchet` where this page says `sudo latchet`.
 | `--gateway` | Let this node serve public ingress on ports below 1024. |
 | `--ephemeral` | Keep the node identity in memory only. Use it with an ephemeral join key. |
 | `--network <network>` | Preselect the network on the confirmation page. The panel's install command includes it. |
-| `--version <version>` | Install that release, such as `0.2.6` or `v0.2.6`, instead of the latest. |
+| `--version <version>` | Install that release, such as `0.2.7` or `v0.2.7`, instead of the latest. |
 | `-h`, `--help` | List the options. |
 
 With `--user`, the node starts when you log in: a systemd user service on
@@ -114,7 +114,9 @@ curl -fsSL https://get.latchet.dev | sh -s -- --user --ephemeral
 
 ## Running the installer again
 
-Run the installer again without `LATCHET_JOIN` to upgrade. The node keeps its identity and settings.
+To upgrade, run `latchet update` ([Update](../reference/cli.md#update)). Releases
+before 0.2.7 do not have this command: run the installer again without
+`LATCHET_JOIN`. The node keeps its identity and settings either way.
 
 After a logout, or after an administrator removed the node, run the installer
 with a new join key in `LATCHET_JOIN` to join again. A logout forgets the saved
@@ -180,7 +182,7 @@ $env:LATCHET_JOIN = [System.Net.NetworkCredential]::new('', (Read-Host 'Join key
 ```
 
 On a persistent server, run the installation command above. Then run
-`Remove-Item Env:LATCHET_JOIN`. Omit the join key on upgrades.
+`Remove-Item Env:LATCHET_JOIN`. To upgrade, run `latchet update`.
 
 For a temporary node, set `LATCHET_JOIN` to an ephemeral join key.
 
@@ -195,8 +197,12 @@ it, and the installer removes the folder when it ends. If the installer is
 killed in between, the folder can stay behind with the key in it. Delete it,
 and revoke the key if others share the account.
 
-The installer places files under `%ProgramFiles%\Latchet` and registers a
-`Latchet` scheduled task running as SYSTEM at boot.
+The installer puts the program in `%ProgramFiles%\Latchet`, keeps the node's
+identity and settings in `%ProgramData%\Latchet\state`, and registers a
+`Latchet` scheduled task running as SYSTEM at boot. Only SYSTEM and
+administrators can open the state folder. An upgrade from 0.2.6 or earlier moves
+the state there from `%ProgramFiles%\Latchet\state`. A `-User` install keeps
+both in `%LOCALAPPDATA%\Latchet`.
 
 The Windows account that ran the installer can use every `latchet` command,
 such as `latchet status`, `latchet expose` or `latchet logout`, in a normal
@@ -206,7 +212,7 @@ administrator. A few things always need one: `latchet login`,
 starting the node again after `latchet down` (or restart the computer).
 
 The installer records that account in
-`%ProgramFiles%\Latchet\state\operator.sid`, a folder only administrators can
+`%ProgramData%\Latchet\state\operator.sid`, a folder only administrators can
 change. To hand control to another account, run the installer again from that
 account. `latchet uninstall` removes the record.
 
@@ -516,7 +522,7 @@ latchet uninstall --purge --yes --json
   leftovers are cleaned up. Symlinks and files not installed by Latchet are left
   untouched.
 * **Kept by default (deleted only with `--purge`):** the state directory
-  (`/var/lib/latchet`, `~/.latchet`, `%ProgramFiles%\Latchet\state`, or
+  (`/var/lib/latchet`, `~/.latchet`, `%ProgramData%\Latchet\state`, or
   `%LOCALAPPDATA%\Latchet\state`) and `/etc/latchet`.
 * **Always kept:** application code and data, other services, any non-Latchet
   files, and the node's entry on the server (remove it on the **Nodes** tab of
@@ -532,5 +538,5 @@ remove the installed files by hand:
 * **Linux (`--user`):** `systemctl --user disable --now latchet.service 2>/dev/null || true`, then remove `~/.config/systemd/user/latchet.service`, `~/.local/bin/latchet`, and (if purging) `~/.latchet`.
 * **macOS (system):** `sudo launchctl bootout system/com.latchet.daemon 2>/dev/null || true`, then remove `/Library/LaunchDaemons/com.latchet.daemon.plist`, `/Library/Latchet`, `/usr/local/bin/latchet`, and (if purging) `/var/lib/latchet`, `/etc/latchet`, and `/var/log/latchet.log`.
 * **macOS (`--user`):** `launchctl bootout "gui/$(id -u)/com.latchet.agent" 2>/dev/null || true`, then remove `~/Library/LaunchAgents/com.latchet.agent.plist`, `~/.local/bin/latchet`, and (if purging) `~/.latchet`.
-* **Windows (system, elevated PowerShell):** `Stop-ScheduledTask -TaskName Latchet -ErrorAction SilentlyContinue; Unregister-ScheduledTask -TaskName Latchet -Confirm:$false -ErrorAction SilentlyContinue`, stop any running `latchet` process, remove any NRPT rules matching `latchet*: managed rule*` and the `# latchet*: managed host names` block from `%SystemRoot%\System32\drivers\etc\hosts`, and remove `%ProgramFiles%\Latchet` (keep its `state` subfolder if you want to preserve node identity).
+* **Windows (system, elevated PowerShell):** `Stop-ScheduledTask -TaskName Latchet -ErrorAction SilentlyContinue; Unregister-ScheduledTask -TaskName Latchet -Confirm:$false -ErrorAction SilentlyContinue`, stop any running `latchet` process, remove any NRPT rules matching `latchet*: managed rule*` and the `# latchet*: managed host names` block from `%SystemRoot%\System32\drivers\etc\hosts`, and remove `%ProgramFiles%\Latchet` and (if purging) `%ProgramData%\Latchet`.
 * **Windows (`-User`):** stop any running `%LOCALAPPDATA%\Latchet\latchet.exe` process, restore your browser proxy settings if they still point to `http://127.0.0.1:7378/latchet/proxy.pac`, and remove `%LOCALAPPDATA%\Latchet` (keep its `state` subfolder if you want to preserve node identity).

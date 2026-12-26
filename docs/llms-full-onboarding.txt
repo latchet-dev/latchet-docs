@@ -232,7 +232,7 @@ Requires Rust 1.89 or newer. The API is async and runs on Tokio; a complete
 program is in the [crate README](https://github.com/latchet-dev/latchet/blob/main/crates/latchet/README.md).
 
 <!-- sdk-footprint:rust -->
-Measured footprint on Linux x86_64 (`v0.2.0`): **6.7 MiB** binary size increment by default (**3.7 MiB** after adding the settings below to `Cargo.toml`) and **6.7 MiB** idle memory increment ([size and memory table](resource-usage.md)).
+Measured footprint on Linux x86_64 (`v0.2.0` sizes, `v0.2.7` memory): **6.7 MiB** binary size increment by default (**3.7 MiB** after adding the settings below to `Cargo.toml`) and **4.4 MiB** idle memory increment ([size and memory table](resource-usage.md)).
 
 Cargo does not inherit `[profile.release]` from dependencies. Adding this block to your application's `Cargo.toml` brings the Linux x86_64 increment down to **3.7 MiB**:
 
@@ -260,7 +260,7 @@ opt-level = 3
 ## Go
 
 ```sh
-go get latchet.dev/latchet@v0.2.6
+go get latchet.dev/latchet@v0.2.7
 ```
 
 Up to `v0.2.3` the module requires Go 1.21 or newer and cgo. Later releases
@@ -468,11 +468,19 @@ the project root. Minimum for an acceptable draft:
 
 ### Check the draft
 
-You cannot check a draft against the live network yourself. On the hosted
-service, submitting the draft as a proposal (see section 5) validates it against
-the current policy and shows the human the added and removed reachability and
-whether the change widens access. For self-hosted servers, see
-[Self-hosted](reference/workflow.md#self-hosted).
+Run a read-only local check against the running daemon's network map before submitting a proposal:
+
+```sh
+latchet policy draft-check latchet-policy.json --json
+```
+
+Pass `-` (or omit the file path) to read the draft from standard input. The check parses the document, runs its embedded self tests against visible peers, and reports the local reachability diff, declared routes and endpoints, and whether widening was observed locally (`unknown` when nothing widening is visible from this node). You can also explain why a specific pair and port is allowed or denied with:
+
+```sh
+latchet policy explain <src> <dst> tcp:<port> --json
+```
+
+Both CLI commands are advisory and scoped to this node's local network map (the peers and routes visible to this node). On the hosted service, submitting the draft as a proposal (see section 5) validates it against the current policy and shows the human the authoritative network-wide reachability diff and whether the change widens access. For self-hosted servers, see [Self-hosted](reference/workflow.md#self-hosted).
 
 ### Routes, only when the task needs them
 
