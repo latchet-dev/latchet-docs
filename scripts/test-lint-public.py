@@ -138,7 +138,7 @@ class ProseLintTests(unittest.TestCase):
             "name: ci\non:\n  workflow_dispatch:\njobs:\n  test:\n    runs-on: ubuntu-latest\n"
             "    steps:\n"
             "      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0\n"
-            "      - uses: dtolnay/rust-toolchain@d92bbbb03544f480ed5c7ba4b54020e4ed2c4f65 # 1.89.0\n"
+            "      - uses: dtolnay/rust-toolchain@62b06d8e4ae0728df1020d4e7e75e9a881fca394 # 1.91.0\n"
         )
         self.assertEqual(self._run_on_file(".github/workflows/ci.yml", pinned), [])
 
@@ -206,6 +206,12 @@ class ProseLintTests(unittest.TestCase):
         ):
             errs = self._run_on_file(exempt, agent_body)
             self.assertEqual([e for e in errs if "leaked agent directive" in e], [], (exempt, errs))
+
+    def test_bilingual_404_html_allows_cjk_while_other_root_html_does_not(self):
+        body = "Page not found\n\u9875\u9762\u672a\u627e\u5230\n"
+        self.assertEqual(self._run_on_file("404.html", body), [])
+        errs = self._run_on_file("index.html", body)
+        self.assertTrue(any("CJK text" in e for e in errs), errs)
 
 
 class PrebuiltLibraryTests(unittest.TestCase):

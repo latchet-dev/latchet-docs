@@ -41,9 +41,9 @@ then start the server:
 
 ```sh
 docker run --rm -v latchet-server-data:/data \
-    ghcr.io/latchet-dev/latchet-server:0.2.7 --data /data init --advertise net.example.com
+    ghcr.io/latchet-dev/latchet-server:0.2.8 --data /data init --advertise net.example.com
 docker run -d --name latchet-server --restart unless-stopped --network host \
-    -v latchet-server-data:/data ghcr.io/latchet-dev/latchet-server:0.2.7
+    -v latchet-server-data:/data ghcr.io/latchet-dev/latchet-server:0.2.8
 ```
 
 The image runs as uid `10001`. To bind-mount a host directory instead of a named
@@ -73,7 +73,8 @@ network, replace that starting rule with least-privilege rules using
 [Policy guide](../reference/policy-guide.md#self-hosted)).
 
 Open TCP 7300 for nodes to reach the server, and UDP and TCP 7301 for the
-built-in relay. Run `latchet-server run` under systemd or another supervisor.
+built-in relay (see [Firewall ports and NAT traversal](../reference/firewall-ports.md)).
+Run `latchet-server run` under systemd or another supervisor.
 
 Make a join key for each node or group of nodes and install the nodes with it
 ([Install a Latchet node](install.md)). A key admits one node unless you pass
@@ -158,11 +159,11 @@ Then [make a backup](#backup-and-restore) and start the new release on the same
 data directory. With the container image:
 
 ```sh
-docker pull ghcr.io/latchet-dev/latchet-server:0.2.7
+docker pull ghcr.io/latchet-dev/latchet-server:0.2.8
 docker stop latchet-server
 docker rm latchet-server
 docker run -d --name latchet-server --restart unless-stopped --network host \
-    -v latchet-server-data:/data ghcr.io/latchet-dev/latchet-server:0.2.7
+    -v latchet-server-data:/data ghcr.io/latchet-dev/latchet-server:0.2.8
 ```
 
 Nodes reconnect on their own. Upgrade standalone relays at the same time; they
@@ -209,6 +210,45 @@ The server owns a data directory (mode `0700`) with these files:
 The server refuses to start if `policy.json` does not match its recorded digest
 in `server.json`. Change policy only through the proposal and approval commands
 (see [Policy guide](../reference/policy-guide.md)).
+
+## When the approval log is full
+
+The approval log holds at most 64 MiB, more than 400,000 entries. New persistent
+children, such as the devices of an [MCU gateway](mcu-gateway.md), are refused
+with `resource_limit` once it is half full, and the server log says so. When it is
+full, the server keeps running and you can still remove nodes, but policy applies,
+tag changes and cross-organization records fail with `resource_limit` too. Start a
+new log to continue:
+
+1. Export the log and print its key. Keep both, because they prove the old
+   entries.
+
+   ```sh
+   latchet-server --data /var/lib/latchet admin audit export --out old-log
+   latchet-server --data /var/lib/latchet admin audit key
+   ```
+
+   The export fails while the full log still misses the entry of a removal. Go
+   on in that case: the files you move in step 3 are the proof.
+
+2. Stop the server cleanly, with `systemctl stop` or Ctrl-C, and let it exit.
+   After a crash or a kill, the new log can repeat entries of the old one.
+3. Move `audit.key`, `audit-leaves.bin` and `audit-checkpoint.txt` out of the data
+   directory. Move all three, and keep them.
+4. Start the server. It creates a log with a new key. The new log begins with the
+   last policy approval again, if a policy was ever applied, and then the entries
+   that were still waiting.
+5. Give the new key from `admin audit key` to everyone who
+   [verifies the log](../audit.md).
+
+`audit-leaves.bin` and `audit-checkpoint.txt` are in the export format. To check
+them with the old key, copy them into one directory as `leaves.bin` and
+`checkpoint.txt`.
+
+The new log does not hold the older entries. It can show the removal of a
+persistent child whose admission is only in the old log, and
+`admin cross-org list` no longer shows the cross-organization records made
+before.
 
 ## Backup and restore
 

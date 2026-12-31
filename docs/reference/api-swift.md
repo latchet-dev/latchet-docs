@@ -2,7 +2,7 @@
 # Swift SDK quick reference
 
 Package: `Latchet` (Apache-2.0), a Swift Package for iOS 15+, macOS 12+, and
-Linux x86_64 (Swift 5.9+). Install per [Installing an SDK](install-sdk.md).
+Linux x86_64 (Swift 6.0+). Install per [Installing an SDK](install-sdk.md).
 
 Network calls are `async`; connections use `DispatchIO` (`AsyncSequence` reads,
 `async` writes). Timeouts are in seconds (`TimeInterval`).
@@ -107,10 +107,19 @@ unpublished ports fail with `port_not_published`.
 ## Delegation
 
 ```swift
+let key = try await node.mintChildKey(tags: ["agent"], ttl: 300)
+if let keyId = key.keyId {
+    try await node.revokeChildKey(keyId)
+}
+
+// Token-only convenience wrapper (delegates to mintChildKey):
 let token = try await node.mintJoinToken(tags: ["agent"], ttl: 300)
 ```
 
 Pass the minted token to the child through its environment; never log or commit it.
+`ChildKey.description` redacts `token`. Revoking a key blocks further joins and
+immediately frees its unused `max_children` slot without disconnecting child nodes
+that already joined.
 
 ## Observe
 
@@ -119,7 +128,11 @@ let name = try await node.name()       // assigned node name (may carry a -2 suf
 let status = try await node.status()   // state, node id, name, ip6, peers with path and rtt
 try await node.peers()
 let routes = try await node.routes()   // [RouteInfo] { name, via, targets, ports, standby }
+status.peers.map(\.services)           // PeerStatus.services: the ports each peer published
+try await node.ping("db")              // session round trip, needs no published port
 try await node.whois("127.0.0.1:51234")   // the member behind a connection an exposed service saw
+// with both addresses the answer is for exactly this connection
+try await node.whois("127.0.0.1:51234", local: "127.0.0.1:8000")
 Latchet.version
 Latchet.commit
 

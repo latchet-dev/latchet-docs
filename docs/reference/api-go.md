@@ -3,7 +3,7 @@
 
 Module: `latchet.dev/latchet` (Apache-2.0). `v0.2.3` and older need Go 1.21 and
 cgo; later releases need Go 1.24 and build [with or without cgo](#builds).
-Install per [Installing an SDK](install-sdk.md) with `go get latchet.dev/latchet@v0.2.7`.
+Install per [Installing an SDK](install-sdk.md) with `go get latchet.dev/latchet@v0.2.8`.
 
 ## Join
 
@@ -142,21 +142,34 @@ See [Recipe: deploy a router node](recipe-router.md).
 ## Delegation
 
 ```go
-token, err := node.MintJoinToken([]string{"agent"}, 5*time.Minute, 1)
+key, err := node.MintChildKey([]string{"agent"}, 5*time.Minute, 1)
 if err != nil {
 	log.Fatal(err)   // delegation_denied, delegation_tag_denied, delegation_ttl_denied, delegation_limit
 }
+if key.KeyID != "" {
+	if err := node.RevokeChildKey(key.KeyID); err != nil {
+		log.Fatal(err)
+	}
+}
+// Token-only convenience wrapper (delegates to MintChildKey):
+token, err := node.MintJoinToken([]string{"agent"}, 5*time.Minute, 1)
 ```
 
 Pass the minted token to the child through its environment; never log or commit it.
+`ChildKey.String()` and `ChildKey.GoString()` redact `Token`. Revoking a key blocks
+further joins and immediately frees its unused `max_children` slot without
+disconnecting child nodes that already joined.
 
 ## Observe
 
 ```go
-status, err := node.Status()   // state, node id, name, ip6, peers, map version
+status, err := node.Status()   // state, node id, name, ip6, peers (with Services), map version
 peers, err := node.Peers()
 name, err := node.Name()
+err = node.Ping(ctx, "db")              // session round trip, needs no published port
 peer, err := node.Whois(localAddress)   // caller behind an exposed connection
+// with both addresses the answer is for exactly this connection
+peer, err = node.WhoisOn(conn.RemoteAddr().String(), conn.LocalAddr().String())
 version := latchet.Version()
 commit := latchet.Commit()
 
@@ -206,8 +219,6 @@ The FreeBSD build is compiled in CI, but no test runs on FreeBSD.
 
 A build without cgo has these differences:
 
-- It refuses a [locked network](../spec/lock.md): `Up` fails with `unsupported`,
-  for a join key of a locked network and for a state directory that was used in one.
 - Packet mode (`-tags latchet_packet`) fails with `unsupported`.
 - It cannot be [shared into another network](../spec/sharing.md). It can
   reach a node that another network shares with its own.

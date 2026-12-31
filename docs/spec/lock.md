@@ -176,9 +176,15 @@ A node in a locked network MUST:
    selectors, routes, and ingress.
 
 For new inbound and outbound peer sessions, the node MUST enforce `now <
-not_after` (policy) and `now < member_until` (both peers). When a new map update
-fails verification, the node keeps the last verified map and policy (allowing
-established sessions to continue), refuses all new inbound and outbound peer
+not_after` (policy) and `now < member_until` (both peers). For new inbound and
+outbound streams on an existing session, the node MUST enforce those last
+verified deadlines (ignoring map-update pause state and version transitions),
+resetting disallowed inbound streams with `not_allowed`; keepalive `PING`
+streams are still answered, and already-open streams continue until a newer map
+removes the peer or its access (which closes the connection). When a new map
+update fails verification, the node keeps the last verified map, policy, and
+deadlines (allowing established sessions and their streams to continue until
+their verified deadlines expire), refuses all new inbound and outbound peer
 sessions until a valid higher-version map arrives, and surfaces a rejection
 event.
 
@@ -190,7 +196,7 @@ The control plane in a locked network:
 * verifies chains identically to nodes before admitting registrations;
 * rejects name collisions with `name_taken` (no suffix numbering) and rejects
   `register` refreshes whose stored declaration name differs;
-* refuses `mint_child_key` with `unsupported` and rejects unsigned policy updates;
+* refuses `mint_child_key` and `revoke_child_key` with `unsupported` and rejects unsigned policy updates;
 * refuses a policy whose route names more than one router in `via` ([Policy](policy.md)
   section 7.1): every node evaluates the signed policy itself, and a node of a
   release without standby routers cannot read such a route;

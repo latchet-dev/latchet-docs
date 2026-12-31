@@ -358,20 +358,34 @@ Parameters:
 |---|---|---|---|
 | `tags` | array of string | required | 1..16 unique tags inside caller's delegation scope |
 | `ttl` | integer | required | `1..2592000` seconds, within caller scope's `max_ttl` |
-| `max_uses` | integer | optional | `1..1024`, default `1`, within caller scope's `max_children` |
+| `max_uses` | integer | optional | `1..1024`, default `1`, within caller scope's `max_children`; exactly `1` when `persistent` is true |
+| `persistent` | bool | optional | Default `false`. When true the token admits one persistent child; the caller's scope must allow persistent children. A client omits the member when it is false |
 
 Result:
 
 | Member | Type | Meaning |
 |---|---|---|
 | `token` | string | Complete join key ([Identity and credentials](identity.md) section 6.1) |
-| `expires_at` | integer or null | UNIX seconds of child expiry, capped at the parent's `expires_at` |
+| `expires_at` | integer or null | UNIX seconds of child expiry, capped at the parent's `expires_at`; for a persistent child, the parent's `expires_at` |
+| `key_id` | string | Optional. Parent-scoped identifier for the minted child join key (`k<u64>`), for passing to `revoke_child_key` (section 6.16); omitted by older servers |
 
-Minted tokens admit `ephemeral`, non-delegable nodes whose membership ends when
-the parent is removed or expires.
+Minted tokens admit non-delegable nodes whose membership ends when the parent is
+removed or expires. Without `persistent` the node is `ephemeral` and expires
+`ttl` seconds after the mint, capped at the parent's expiry. With `persistent`
+the node is not ephemeral and has no expiry of its own: it stays a member
+across disconnects and restarts until an administrator removes it or its
+parent, or the parent expires. `ttl` then bounds only how long the token admits
+a node. A persistent request without a persistent scope fails with
+`delegation_denied`. The server records the admission of every persistent
+child, and its removal alone or with its parent, in the approval log
+([Approval log](approvals.md) section 2). When that log is half full, `register`
+refuses a new persistent child with `resource_limit`
+([Approval log](approvals.md) section 7).
+Persistent and ephemeral children count toward the same `max_children` limit,
+at most 256.
 
-Rate limit: a burst of 256 per connection (the largest child limit), then 1 per
-second.
+Rate limit: a burst of 256 per node across reconnects (the largest child limit),
+then 1 per second.
 
 Errors: `delegation_denied`, `delegation_tag_denied`, `delegation_ttl_denied`,
 `delegation_limit`, `unauthorized`, `node_expired`, `invalid_params`,
@@ -555,6 +569,34 @@ Tells the control plane that this node understands peers of other networks
   one answer `unknown_method` and keep the connection open.
 
 Errors: `invalid_params`, `unknown_method`.
+
+### 6.16 `revoke_child_key`
+
+Revokes a child join key previously minted by the calling parent node via
+`mint_child_key` (section 6.8). A locked network returns `unsupported`.
+
+Parameters:
+
+| Member | Type | Presence | Limits and meaning |
+|---|---|---|---|
+| `key_id` | string | required | Child join key identifier (`k<u64>`, at most 24 ASCII bytes) returned by `mint_child_key` |
+
+Result: `{}`.
+
+* Strictly parent-scoped: a node may only revoke child keys whose `parent`
+  matches its own `NodeId`. Unknown identifiers, admin-created keys, and child
+  keys minted by another node return `not_found`.
+* Already-joined live nodes are unaffected; further uses of the key are blocked
+  with `join_secret_revoked` and its unused child slot is freed immediately.
+* Revoking an already-revoked child key is idempotent and returns `{}`.
+* An older server answers `unknown_method` and keeps the connection open.
+
+Rate limit: a burst of 256 per node across reconnects (the largest child limit),
+then 1 per second.
+
+Errors: `invalid_params`, `unauthorized`, `node_expired`, `not_found`,
+`rate_limited`, `unsupported`, `unknown_method` (from older servers),
+`internal`.
 
 There are no other control methods. Unknown methods return `unknown_method` and
 keep the connection open; control channels never mutate policy, remove nodes, or
@@ -746,5 +788,6 @@ deterministic behaviour in both mixed-version directions:
 | `request_access` caps | 16 pending per node / 256 pending per network / 1000 stored per network |
 | `request_access` default expiry | 7 days (604800 s) |
 | `mint_child_key` rate limit | burst 256, then 1 per second |
+| `revoke_child_key` rate limit | burst 256, then 1 per second |
 | `list_access_requests` max entries / rate limit | 32 entries / 1 per second |
 | node-side cached access request updates | 32 entries |

@@ -1,8 +1,9 @@
 // Browser checks for the built site. Usage:
 //   PLAYWRIGHT_CORE=/path/to/playwright-core/index.mjs [AXE_CORE=/path/to/axe.min.js] [BROWSER_CHANNEL=msedge] \
-//     node site/tests/browser-checks.mjs [BASE_URL]
-// Serve a build first: scripts/check-site-urls.py --serve 4412
-// Not part of `make check` (it needs a browser); run it after changing the site shell.
+//     make site-browser
+// Or serve a build directly with `scripts/check-site-urls.py --serve 4412` and run
+// `node site/tests/browser-checks.mjs [BASE_URL]`. Not part of `make check` (it needs a browser);
+// CI runs it in the `site-browser` job.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
@@ -104,6 +105,100 @@ await check('search button passes label-content-name-mismatch on desktop routes'
   }
 });
 
+await check('wide tables are wrapped in a keyboard-focusable scroll region on mobile and desktop', async () => {
+  const routes = [
+    ['/reference/firewall-ports', 'Scrollable table'],
+    ['/zh/reference/firewall-ports', '\u53ef\u6eda\u52a8\u8868\u683c'],
+  ];
+  for (const viewport of [
+    { width: 390, height: 844 },
+    { width: 1440, height: 900 },
+  ]) {
+    for (const [path, expectedLabel] of routes) {
+      const c = await context({ viewport, locale: 'en-US' });
+      const page = await c.newPage();
+      await page.goto(base + path, { waitUntil: 'networkidle' });
+      await page.addScriptTag({ content: axeSource });
+      const results = await page.evaluate(() =>
+        window.axe.run(document, { runOnly: ['scrollable-region-focusable'] })
+      );
+      assert.equal(
+        results.violations.length,
+        0,
+        `${path} (${viewport.width}x${viewport.height}): ` +
+          results.violations.map((v) => v.id + ': ' + v.nodes.map((n) => n.html).join(', ')).join('; ')
+      );
+      const tableMeta = await page.evaluate(() =>
+        [...document.querySelectorAll('.sl-markdown-content table')].map((table) => {
+          const wrapper = table.parentElement;
+          const tableStyle = getComputedStyle(table);
+          return {
+            wrapped: Boolean(wrapper && wrapper.matches('div.table-scroll')),
+            tabindex: wrapper?.getAttribute('tabindex'),
+            role: wrapper?.getAttribute('role'),
+            ariaLabel: wrapper?.getAttribute('aria-label'),
+            display: tableStyle.display,
+            overflowX: tableStyle.overflowX,
+            overflowY: tableStyle.overflowY,
+          };
+        })
+      );
+      assert.ok(tableMeta.length >= 2, `${path}: expected at least 2 tables`);
+      for (const meta of tableMeta) {
+        assert.equal(meta.wrapped, true, path);
+        assert.equal(meta.tabindex, '0', path);
+        assert.equal(meta.role, 'group', path);
+        assert.equal(meta.ariaLabel, expectedLabel, path);
+        assert.equal(meta.display, 'table', path);
+        assert.equal(meta.overflowX, 'visible', path);
+        assert.equal(meta.overflowY, 'visible', path);
+      }
+      if (viewport.width === 390) {
+        // Tab from the heading link directly preceding the first table so :focus-visible activates naturally.
+        const precedingLink = page.locator('.sl-markdown-content .sl-heading-wrapper a').nth(1);
+        await precedingLink.focus();
+        await page.keyboard.press('Tab');
+        const wrapper = page.locator('.sl-markdown-content .table-scroll').first();
+        await page.keyboard.press('ArrowRight');
+        await page.waitForFunction(
+          () => (document.querySelector('.sl-markdown-content .table-scroll')?.scrollLeft ?? 0) > 0,
+          undefined,
+          { timeout: 2000 }
+        );
+        const state = await wrapper.evaluate((el) => {
+          const style = getComputedStyle(el);
+          const rect = el.getBoundingClientRect();
+          const header = document.querySelector('header.header');
+          const headerBottom = header ? header.getBoundingClientRect().bottom : 0;
+          return {
+            active: document.activeElement === el,
+            scrollWidth: el.scrollWidth,
+            clientWidth: el.clientWidth,
+            scrollLeft: el.scrollLeft,
+            outlineWidth: style.outlineWidth,
+            outlineStyle: style.outlineStyle,
+            top: rect.top,
+            headerBottom,
+          };
+        });
+        assert.equal(state.active, true, `${path}: Tab should focus the table scroll wrapper`);
+        assert.ok(state.scrollWidth > state.clientWidth, `${path}: table should overflow at 390px`);
+        assert.ok(
+          state.scrollLeft > 0,
+          `${path}: ArrowRight should scroll table horizontally (scrollLeft=${state.scrollLeft})`
+        );
+        assert.equal(state.outlineWidth, '2px', `${path}: focus outline should be 2px`);
+        assert.equal(state.outlineStyle, 'solid', `${path}: focus outline should be solid`);
+        assert.ok(
+          state.top >= state.headerBottom,
+          `${path}: focused table top (${state.top}) should not be obscured by sticky header (${state.headerBottom})`
+        );
+      }
+      await c.close();
+    }
+  }
+});
+
 const redirects = [
   ['zh browser, first visit', { locale: 'zh-CN' }, '/spec/relay', null, '/zh/spec/relay'],
   ['en browser stays', { locale: 'en-US' }, '/spec/relay', null, '/spec/relay'],
@@ -136,6 +231,68 @@ await check('choosing English in the language selector is remembered', async () 
   await c.close();
 });
 
+await check('clicking a[data-lang="en"] in a stale zh banner persists English and stops redirect loop', async () => {
+  const c = await context({ locale: 'zh-CN' });
+  const page = await c.newPage();
+  await page.route('**/zh/quickstart', async (route) => {
+    const response = await route.fetch();
+    const html = await response.text();
+    const banner =
+      '<div class="sl-banner" data-pagefind-ignore><span data-stale-translation="true">' +
+      '\u6b64\u9875\u9762\u57fa\u4e8e\u8f83\u65e9\u7684\u82f1\u6587\u7248\u672c\u3002' +
+      '<a href="/quickstart" data-lang="en">\u67e5\u770b\u82f1\u6587\u6700\u65b0\u7248</a>\u3002</span></div>';
+    await route.fulfill({ response, body: html.replace('<main', banner + '<main') });
+  });
+  await page.goto(base + '/zh/quickstart', { waitUntil: 'networkidle' });
+  assert.equal(await page.evaluate(() => localStorage.getItem('latchet-docs-lang')), null);
+  // Clicking an element with an unrecognized or empty data-lang value must be ignored
+  await page.evaluate(() => {
+    const ignored = document.createElement('button');
+    ignored.type = 'button';
+    ignored.setAttribute('data-lang', 'fr');
+    ignored.id = 'test-ignored-lang';
+    document.body.appendChild(ignored);
+    ignored.click();
+    ignored.remove();
+  });
+  assert.equal(await page.evaluate(() => localStorage.getItem('latchet-docs-lang')), null);
+  await page.locator('a[data-lang="en"]').click();
+  await page.waitForURL((u) => u.pathname === '/quickstart');
+  await page.waitForLoadState('networkidle');
+  assert.equal(new URL(page.url()).pathname, '/quickstart');
+  assert.equal(await page.evaluate(() => localStorage.getItem('latchet-docs-lang')), 'en');
+  // Subsequent English navigation stays on English
+  await page.goto(base + '/spec/relay', { waitUntil: 'networkidle' });
+  assert.equal(new URL(page.url()).pathname, '/spec/relay');
+  // Switching back to Chinese in the selector persists zh again
+  await page.locator('starlight-lang-select select').first().selectOption({ label: '\u7b80\u4f53\u4e2d\u6587' });
+  await page.waitForURL((u) => u.pathname === '/zh/spec/relay');
+  assert.equal(await page.evaluate(() => localStorage.getItem('latchet-docs-lang')), 'zh');
+  await c.close();
+
+  // Storage disabled: clicking a[data-lang="en"] must not throw an uncaught error or block navigation
+  const cNoStorage = await context({ locale: 'en-US' });
+  const pNoStorage = await cNoStorage.newPage();
+  const pageErrors = [];
+  await pNoStorage.goto(base + '/zh/quickstart', { waitUntil: 'networkidle' });
+  pNoStorage.on('pageerror', (err) => pageErrors.push(err));
+  await pNoStorage.evaluate(() => {
+    Storage.prototype.setItem = () => {
+      throw new DOMException('storage disabled', 'SecurityError');
+    };
+    const a = document.createElement('a');
+    a.href = '/quickstart';
+    a.setAttribute('data-lang', 'en');
+    a.textContent = 'English';
+    document.querySelector('main').prepend(a);
+  });
+  await pNoStorage.locator('a[data-lang="en"]').click();
+  await pNoStorage.waitForURL((u) => u.pathname === '/quickstart');
+  assert.equal(new URL(pNoStorage.url()).pathname, '/quickstart');
+  assert.deepEqual(pageErrors, []);
+  await cNoStorage.close();
+});
+
 for (const scheme of ['light', 'dark']) {
   await check('theme follows the system by default (' + scheme + ')', async () => {
     const c = await context({ colorScheme: scheme });
@@ -154,7 +311,7 @@ await check('copy and view actions are present', async () => {
   assert.equal(await page.locator('.doc-actions a').getAttribute('href'), '/spec/relay.md');
   assert.equal(await page.locator('.doc-actions button[data-copy-md]').getAttribute('data-copy-md'), '/spec/relay.md');
   await page.goto(base + '/');
-  assert.equal(await page.locator('.doc-actions a').getAttribute('href'), '/llms.txt');
+  assert.equal(await page.locator('.doc-actions a').getAttribute('href'), '/index.md');
   await c.close();
 });
 
@@ -377,8 +534,28 @@ await check('copy action prevents concurrent fetches and surfaces HTTP and clipb
   await c2.close();
 });
 
+await check('changelog routes render in English and Chinese', async () => {
+  const cases = [
+    ['/changelog', 'en-US', 'en', 'Changelog', '/changelog.md'],
+    ['/zh/changelog', 'zh-CN', 'zh-CN', '\u66f4\u65b0\u8bb0\u5f55', '/zh/changelog.md'],
+  ];
+  for (const [path, locale, htmlLang, heading, mdHref] of cases) {
+    const c = await context({ locale });
+    const page = await c.newPage();
+    const response = await page.goto(base + path, { waitUntil: 'networkidle' });
+    assert.equal(response?.status(), 200, path);
+    assert.equal(new URL(page.url()).pathname, path, path);
+    assert.equal(await page.getAttribute('html', 'lang'), htmlLang, path);
+    assert.equal((await page.locator('h1').first().textContent())?.trim(), heading, path);
+    assert.equal(await page.locator('.doc-actions a').getAttribute('href'), mdHref, path);
+    assert.equal(await page.locator('[data-stale-translation="true"]').count(), 0, path);
+    assert.equal(await page.locator('meta[name="robots"][content="noindex"]').count(), 0, path);
+    await c.close();
+  }
+});
+
 await check('no request leaves the site on a sample of pages', async () => {
-  for (const p of ['/', '/spec/relay', '/reference/api-rust', '/quickstart', '/troubleshooting', '/cloud/ingress', '/zh', '/zh/quickstart', '/zh/reference/api-rust']) {
+  for (const p of ['/', '/changelog', '/spec/relay', '/reference/api-rust', '/quickstart', '/troubleshooting', '/cloud/ingress', '/zh', '/zh/changelog', '/zh/quickstart', '/zh/reference/api-rust']) {
     const c = await context({ locale: 'en-US' });
     const page = await c.newPage();
     await page.goto(base + p, { waitUntil: 'networkidle' });

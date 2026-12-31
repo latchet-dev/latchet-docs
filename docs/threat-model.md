@@ -44,11 +44,18 @@ an attacker gains by compromising one part of a deployment.
    exist only on a local Unix socket created with owner-only permissions. There
    is no path to those operations over the node control channel or SDK. The one
    bounded exception is child-token minting by a node that joined with a
-   delegable key: it can only create shorter lived, narrower identities inside a
-   scope a human set on its own key (section 6.2).
+   delegable key: it can only create narrower identities inside a scope a human
+   set on its own key (section 6.2).
 6. **Internet to gateway.** A public ingress listener is the only port Latchet
    opens to the internet, and it accepts only the source ranges in its policy
    entry. Anyone who can reach it is untrusted.
+7. **Device to MCU gateway.** A microcontroller reaches its gateway over TLS 1.3 on
+   the local network. Both sides pin each other's ECDSA P-256 public key; the
+   gateway accepts an unknown key only while a person has claim mode open, and only
+   into a pending list. Each device is a persistent child node whose Latchet key
+   the gateway holds, so the gateway, not the device, is the end of the encrypted
+   path into the network ([MCU gateway specification](spec/mcu-gateway.md); section
+   6.4).
 
 ## 3. A compromised control plane
 
@@ -218,34 +225,39 @@ Without the network lock, a compromised node that can reach the control plane's
 join path can be admitted as a peer, so protect join keys and control-plane
 access.
 
-### 6.1 Memory one peer can make a node hold
+### 6.1 Memory peers can make a node hold
 
 A peer can send data on its streams that the receiving application does not
-read yet, or with gaps, so the node keeps it. What one peer can make a node keep
-this way is bounded:
+read yet, or with gaps, so the node keeps it. What peers can make a node keep
+this way is bounded, for one peer and for all of them together:
 
-- **Data.** At most 8 MiB per stream and 16 MiB across all of the peer's
-  streams, the QUIC receive windows.
-- **Receive buffers kept with the data.** Every received datagram is copied into
-  a buffer of its own, and kept data is counted at the size of the datagram it
-  came in, not the few bytes it may carry. Once what a stream keeps exceeds its
-  data by more than 32 KiB or by half again its data, whichever is larger, the
-  stream copies its data into exact-size buffers and lets the datagrams go. One
-  stream therefore keeps at most its data, plus that allowance, plus one
-  datagram (at most 1,472 bytes). Across one peer that is at most 40 MiB for
-  the data and its buffers and 34 MiB for the allowance of 1024 streams.
-- **Pieces.** Data split by gaps is kept as separate pieces, at most 1024 per
-  stream, or one per KiB held up to 8192; a frame beyond that closes the
-  connection. Tiny pieces cost about 200 KB of bookkeeping per stream at the
-  limit.
-- **Streams.** A peer can have 1024 streams open at once.
+- **Data.** The QUIC receive window of a connection is 32 KiB until it carries a
+  stream. The first four that do get 16 MiB each, the next four 8 MiB, the next
+  eight 4 MiB and so on, so each time the number of such peers doubles, 32 MiB
+  is added. Data of a connection that ended counts until the application lets go
+  of it: a peer with such connections gets half the window for each when it
+  connects again, so at most twice as much in all. One stream takes at most half
+  the window of its connection, or 320 KiB where that is more.
+- **What the data takes.** Every received datagram is copied into a buffer of
+  its own, and data split by gaps is kept as separate pieces. A connection counts
+  the buffers and the bookkeeping of all its streams. When they take more than
+  twice its window and 96 KiB, it copies the data into exact-size buffers, and
+  closes if that does not help. Between two counts the total can go half beyond
+  that.
+- **Streams.** A peer can have 1024 streams open at once. A stream whose header
+  is not complete after ten seconds is reset. At most 2048 streams of all peers
+  together are being opened at a time; the others wait and take nothing beyond
+  the window.
+- **Connections.** The Latchet daemon keeps at most 4,096 connections with the
+  nodes of one network, and fewer on a machine with less than 2 GB of memory. A
+  new peer takes the place of a connection that is not in use.
 
-Together that is at most about 280 MB for one peer in the worst case, most of
-it piece bookkeeping on 1024 streams, and reaching it takes about a million
-datagrams from the peer. In a measured attack where a peer sends one byte per
-burst of full datagrams on streams the application never reads, each stream
-made the node keep about 2.5 to 3.5 MB. Only a member of the network can do
-this, and closing the connection frees all of it.
+For one peer that is about 50 MiB in the worst case. Only a member of the
+network can do this, and closing the connection frees all of it.
+
+A control server cannot make a node work without end either: network maps are
+taken in with pauses, so that they get about a tenth of one processor, and only
+the newest of them waits.
 
 ### 6.2 A compromised delegating node
 
@@ -256,17 +268,22 @@ may mint child join keys through the control channel:
 - The scope is fixed before the node can use it: which tags a child may carry, the
   longest lifetime and the largest number of live children. The server checks
   every request against it, and the node cannot mint outside it.
-- A child token is always ephemeral, cannot delegate further, and never admits a
-  node that expires after the node that minted it. Removing the parent removes its
-  children and revokes unused child tokens, so removing a whole subtree is one
-  administrator action.
+- A child token cannot delegate further and never admits a node that expires
+  after the node that minted it. It is ephemeral unless the scope allows
+  persistent children; a persistent child token admits one node, and the
+  child's admission and removal are entries in the approval log. Removing the parent
+  removes its children and revokes unused child tokens, so removing a whole
+  subtree is one administrator action; one persistent child can also be removed
+  on its own.
 - The server shows a minted token only to the node that asked for it, and only
   once.
 
 Consequence: **a compromised delegating node can mint child identities inside its
 scope and leak their tokens.** Inside that scope the attacker gets the tags, the
 lifetime and the child count the human allowed, without further approval, and
-those children look like legitimate ones until the parent is removed. The attacker
+those children look like legitimate ones until the parent is removed. With a
+persistent scope the children also stay after the attacker is gone, until they
+are removed; the approval log lists every such child. The attacker
 cannot widen its own tags, mint a longer lived identity than the scope allows,
 re-delegate, or mint on a node without a delegable key. The mitigations are the
 scope itself, the child limit, the short lifetimes delegation is meant for, and
@@ -302,6 +319,43 @@ same control plane ([Sharing a node](spec/sharing.md)). What changes:
   (section 3). A node of a locked network refuses a map that names a node of
   another network.
 
+### 6.4 A compromised MCU gateway
+
+An MCU gateway ([specification](spec/mcu-gateway.md)) is a node that stands in for
+microcontrollers on its local network. It holds a delegable key with a
+persistent scope, holds the Latchet private key of every device's child node,
+and terminates each device's TLS session, so device traffic is plaintext
+inside the gateway process. An attacker who controls the gateway host or process
+can:
+
+- **Impersonate every device it serves.** It holds their node keys, so it can
+  open and accept streams as any of them, with their names, tags and policy
+  grants, while the devices themselves are offline or cut off.
+- **Read and change all their traffic.** What a device sends and receives
+  passes through the gateway in plaintext between the device link and the
+  device's Latchet session.
+- **Mint new persistent children** inside its scope, up to the child limit,
+  each recorded in the approval log.
+
+It cannot:
+
+- **Reach more than its devices' policy allows.** Each device is its own node
+  and the gateway enforces that node's compiled allow list; every other node
+  enforces its own. The gateway gains no right of its own over the devices'
+  destinations.
+- **Widen the scope.** Tags, the child limit and the persistent right were set
+  by a human on the gateway's key, and the server checks every mint against them.
+- **Survive removal.** Removing the gateway node removes all of its children and
+  revokes their unused tokens. Removing one child is final only while the gateway
+  itself can be trusted, because its scope lets it admit another child. If the
+  gateway is compromised, remove the gateway node.
+- **Act as another gateway's devices.** A device pins its own gateway's public key,
+  and a gateway accepts only the device keys a person approved on it.
+
+Treat a gateway like the devices it serves: run it on a host you control,
+give its key only the tags the devices need, keep the child limit close to the
+number of devices, and remove the gateway as soon as you suspect it.
+
 ## 7. A compromised local process, SDK or host
 
 - **Same process as the SDK.** An attacker who can run code in the process
@@ -316,7 +370,9 @@ same control plane ([Sharing a node](spec/sharing.md)). What changes:
 - **TUN mode.** The TUN device delivers decrypted IP packets to the host
   network stack. Any local process that can read the interface, and anyone with
   root on that host, sees the traffic. TUN mode is a convenience for tools that
-  cannot import a library; it is not a way to protect a host from itself.
+  cannot import a library; it is not a way to protect a host from itself. The
+  device only carries traffic of the machine it runs on: what the host forwards
+  for another machine is dropped, unless the host masquerades it as its own.
 - **Local addresses.** The IPv4 addresses TUN mode gives to peer names exist only
   on this machine. No other node, the server or a relay sees them, and they carry
   no authority: a program that copies one to another machine reaches nothing or a
@@ -333,6 +389,19 @@ same control plane ([Sharing a node](spec/sharing.md)). What changes:
   or a TUN device, the node does not exit: it opens the local proxy on a loopback
   address and stays online. Policy applies the same way, the proxy accepts only
   loopback connections (section 12), and the node does not widen access by itself.
+- **Forwards opened to the local network.** `latchet forward add` with an
+  address of the machine lets other machines on that network use one target with
+  this node's identity and grants. They share it: the policy, the target's logs
+  and audit records see the node, not the machine. Nothing on the way
+  authenticates them beyond their source address, and the traffic between them
+  and the node is not encrypted by Latchet. Only the subnet of the address is
+  accepted unless other ranges are named, so on a network you do not control
+  (the same address on another Wi-Fi) name the machines with `--from`, or do not
+  open the forward. `--forward-bind` sets no source limit.
+  A member of the network that has a route to that address through another router
+  counts as a machine of that local network: its connections arrive from the
+  router, so it can use the forward although the policy gives it no access to the
+  target. Name the machines with `--from`, or keep the address out of the route.
 - **What a compromised local process cannot do**: change policy, create join
   keys, create public ingress entries or remove nodes. Those operations exist
   only on the control plane's administration interface (the authenticated panel

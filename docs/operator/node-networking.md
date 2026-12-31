@@ -13,6 +13,9 @@ the whole block, a `/16`, is routed through the device. Peers that join or leave
 add or remove no route. The block is the only IPv4 range Latchet routes into the
 device by itself. IPv6 uses the network's own derived `/48`.
 
+TUN mode only carries traffic of the machine it runs on; install Latchet on every
+other machine that needs the network.
+
 Routes for approved route targets are separate system routes. On Linux and Windows
 every route Latchet adds has metric 1024, so a route the host already has for
 exactly the same destination keeps priority; macOS routes have no metric, so
@@ -40,7 +43,9 @@ the adapter when the daemon exits, even when it is killed. Windows TUN mode
 always uses the userspace packet stack; `--dns-listen`, `--dns=resolv-conf` and
 the exit node are not available.
 
-To send all other traffic through an exit node, run `latchet set exit-node on`; see
+To send all other traffic through an exit node, run `latchet set exit-node on`
+(or `latchet set exit-node <peer>` to pin a specific router from
+`latchet exit-node list`); see
 [Send all of a machine's traffic through an exit node](../reference/recipe-full-tunnel-linux.md).
 
 ## The local address block
@@ -126,6 +131,10 @@ Latchet does not move back to a block it left, even when that block is free agai
 If the machine also has an IPv6 prefix that clashes, Latchet removes the IPv6
 address from the TUN device and the names answer with IPv4 only. `latchet status`
 says so.
+
+On Linux, the IPv6 addresses of the nodes stay unreachable after the daemon has
+stopped, so that programs with open connections do not send to them through
+another interface. `latchet uninstall` or a restart of the machine ends that.
 
 ### When TUN mode cannot run
 
@@ -275,6 +284,9 @@ containers whose resolver asks only the first answer (musl). At most 64 such
 queries are in flight, each upstream gets 1.5 seconds, and only sources in private
 address ranges are served. `latchet status --json`
 shows the address in use as `tun.dns_listen`.
+
+The host has to masquerade what the containers send, as Docker, Podman and
+Kubernetes do by default. Without it, the TUN device drops their traffic.
 
 To run Latchet TUN itself inside Docker instead of installing the CLI on the
 host, see [TUN mode in Docker](install.md#tun-mode-in-docker) for both host-wide

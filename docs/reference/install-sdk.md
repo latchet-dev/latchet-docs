@@ -24,7 +24,7 @@ Python 3.9 or newer. Prebuilt `cp39-abi3` wheels cover:
 | Windows | `x64`, `arm64` | `win_amd64`, `win_arm64` |
 
 Other platforms (for example Alpine on `riscv64`) build from the source
-distribution and need a C compiler, libc headers and Rust 1.89 or newer (on
+distribution and need a C compiler, libc headers and Rust 1.91 or newer (on
 Alpine: `apk add gcc musl-dev libgcc rust cargo`).
 
 ## Node.js
@@ -45,7 +45,7 @@ cargo add latchet
 cargo add tokio --features macros,rt-multi-thread,io-util
 ```
 
-Requires Rust 1.89 or newer. The API is async and runs on Tokio; a complete
+Requires Rust 1.91 or newer. The API is async and runs on Tokio; a complete
 program is in the [crate README](https://github.com/latchet-dev/latchet/blob/main/crates/latchet/README.md).
 
 <!-- sdk-footprint:rust -->
@@ -77,7 +77,7 @@ opt-level = 3
 ## Go
 
 ```sh
-go get latchet.dev/latchet@v0.2.7
+go get latchet.dev/latchet@v0.2.8
 ```
 
 Up to `v0.2.3` the module requires Go 1.21 or newer and cgo. Later releases

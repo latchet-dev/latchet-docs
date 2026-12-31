@@ -101,10 +101,17 @@ unpublished ports fail with `port_not_published`.
 ## Delegation
 
 ```kotlin
+val key = node.mintChildKey(listOf("agent"), ttl = 5.minutes)
+key.keyId?.let { node.revokeChildKey(it) }
+
+// Token-only convenience wrapper (delegates to mintChildKey):
 val token = node.mintJoinToken(listOf("agent"), ttl = 5.minutes)
 ```
 
 Pass the minted token to the child through its environment; never log or commit it.
+`ChildKey.toString()` redacts `token`. Revoking a key blocks further joins and
+immediately frees its unused `max_children` slot without disconnecting child nodes
+that already joined.
 
 ## Observe
 
@@ -113,7 +120,11 @@ val name = node.name()              // assigned node name (may carry a -2 suffix
 val status = node.status()          // state, node id, name, ip6, peers with path and rtt
 node.peers()
 val routes = node.routes()          // List<RouteInfo> { name, via, targets, ports, standby }
+status.peers.map { it.services }    // PeerStatus.services: the ports each peer published
+node.ping("db")                     // session round trip, needs no published port
 node.whois("127.0.0.1:51234")       // the member behind a connection an exposed service saw
+// with both addresses the answer is for exactly this connection
+node.whois("127.0.0.1:51234", local = "127.0.0.1:8000")
 Latchet.version
 Latchet.commit
 

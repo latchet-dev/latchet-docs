@@ -41,7 +41,7 @@ Run `latchet doctor` (with `sudo` for a system install) or
 
 * **`control`**: reached the control server and registered. Failures
   (`control_unavailable`, `timeout`, `proxy`) mean outbound TCP/TLS is blocked or
-  intercepted.
+  intercepted (see [Firewall ports and NAT traversal](reference/firewall-ports.md)).
 * **`relay`**: reached a relay over UDP or TCP/TLS fallback (`relay_unavailable`).
 * **`path`**: direct or relayed peer path.
 * **`connect:<peer>:<port>`**: dials the target service on another peer and reports the error code
@@ -65,7 +65,7 @@ To see why direct UDP failed, inspect `fallback_reasons` on the `path` check in
 Staying on a relay usually means a firewall or symmetric NAT blocks UDP hole
 punching (`udp_blocked`, `hole_punch_timeout`, `direct_blackhole`, or
 `direct_send_error`); allowing outbound UDP and avoiding double NAT lets
-Latchet upgrade to `direct`. If the reason is `no_direct_candidates`, the peer
+Latchet upgrade to `direct` (see [Firewall ports and NAT traversal](reference/firewall-ports.md)). If the reason is `no_direct_candidates`, the peer
 has not published a direct address: run `latchet doctor` on that peer to check
 its network.
 
@@ -216,7 +216,8 @@ Run `latchet doctor` and check **`token`**:
 * `join_secret_invalid` or `invalid_join_token`: re-copy the full key including
   its `latchet1.` or `latchet1_` prefix, without extra whitespace.
 * To rejoin an already registered host with a new key, run `latchet logout`
-  first (with `sudo` for a system install).
+  first (with `sudo` for a system install). To add another network and stay in
+  this one, see [Several networks](reference/cli.md#several-networks).
 
 ### How to uninstall Latchet
 
@@ -232,14 +233,16 @@ latchet doctor --report
 ```
 
 Pass a path to override the default `latchet-doctor-report.json` (for example
-`latchet doctor --report /tmp/latchet-diag.json`).
+`latchet doctor --report /tmp/latchet-diag.json`), or `-` to print the report
+JSON to stdout without writing a file (for a system install,
+`sudo latchet doctor --report - > latchet-doctor-report.json`).
 
 * **Includes:** CLI and daemon versions, OS and architecture, control and peer
   path state (node and peer names, peer IPv6 addresses, and RTT), doctor check
   verdicts/codes/hints, and recent non-allowed error codes.
 * **Excludes:** private keys, join keys (`latchet1.` / `latchet1_`), API tokens
   (`lct_`), PEM blocks, URL passwords, and home directory usernames.
-* **Local only:** printed to stdout before writing, written with mode `0600` (owner-readable only), never sent over the network,
+* **Local only:** prints the human summary and writes the report with mode `0600` (owner-readable only), never sent over the network,
   and capped at 256 KiB.
 
 ## Protocol and request errors
@@ -373,8 +376,7 @@ node runs, or upgrade the node to the release the control plane runs. For
 a command and a daemon from different releases, restart the daemon with the
 installed binary: restart its service (for example `systemctl restart latchet`), or end the old
 `latchet` process and start it again with `latchet up`. Running the installer
-again does this too. A `latchet down` from the new binary cannot stop a daemon of
-another release.
+again does this too. `latchet down` also stops a daemon of 0.2.7.
 
 ### `frame_too_large`
 
@@ -639,8 +641,9 @@ administrator for one), or create the child join key directly in the panel.
 
 ### `delegation_tag_denied`
 
-**When it appears.** A minted token asks for tags outside the delegation scope,
-or for no tags.
+**When it appears.** A minted token asks for tags outside the delegation scope.
+An empty tag list fails earlier with `invalid_argument` in SDK clients or
+`invalid_params` on direct control requests.
 
 **How to confirm.** Check the parent join key's allowed tags on the **Join keys**
 tab of the panel (or, on a self-hosted server, run
@@ -801,8 +804,10 @@ reached through one.
 in the network over UDP and the TCP fallback. `latchet peers --json` shows
 which paths are missing.
 
-**What to do.** Check that the relay runs and that this host may send UDP to it,
-then retry. A network without a relay still works over direct paths only.
+**What to do.** Check that the relay runs and that this host may send UDP (or
+TCP fallback) to it, then retry (see
+[Firewall ports and NAT traversal](reference/firewall-ports.md)). A network
+without a relay still works over direct paths only.
 
 ### `relay_auth_failed`
 
@@ -848,7 +853,9 @@ state does not accept a TCP connection.
 `control.state` as `reconnecting`.
 
 **What to do.** Check the control address in the join key and that outbound TCP
-to it is allowed, then retry. The node keeps retrying with backoff.
+to it is allowed, then retry (see
+[Firewall ports and NAT traversal](reference/firewall-ports.md)). The node keeps
+retrying with backoff.
 
 ### `tls_invalid`
 
@@ -1016,7 +1023,8 @@ validation on the node. The node refuses to apply data it cannot trust.
 code, and the node log names the rejected version.
 
 **What to do.** Report it to the network operator. A node cannot repair data the
-control plane produced.
+control plane produced. When the message says that the server put this node in
+another network, leave with `latchet logout` and join again with a new key.
 
 ### `netmap_too_large`
 
@@ -1230,7 +1238,8 @@ proxy also stays `ok` on relayed paths as long as the relay answers.
     `direct_send_error`: outbound UDP is blocked, timed out, refused, or
     stopped passing traffic. Allow outbound UDP (the relay UDP ports and
     ephemeral UDP ports for direct peer-to-peer traffic) in your firewall or NAT,
-    then run `latchet doctor` again.
+    then run `latchet doctor` again (see
+    [Firewall ports and NAT traversal](reference/firewall-ports.md)).
 
 ### policy
 

@@ -26,7 +26,7 @@ asyncio.run(main())
 ```
 
 `up()` arguments: `join` (defaults to `LATCHET_JOIN`), `name`, `ephemeral`,
-`state_dir` and `shutdown_timeout` (seconds). A node has to be told where its key
+`state_dir`, `router` (defaults to `False`), and `shutdown_timeout` (seconds). A node has to be told where its key
 lives: `state_dir` keeps the key and the name across runs, `ephemeral=True` keeps
 the key in memory. Passing neither raises `LatchetError` with `invalid_argument`.
 A state directory contains `node.key`; never commit it.
@@ -105,7 +105,11 @@ url = await node.proxy()          # HTTP CONNECT URL with a random token
 socks = await node.socks5_proxy() # SOCKS5 URL, for plain http:// targets
 
 peer = node.whois(("127.0.0.1", 53122))  # who arrived on an exposed connection
-node.peers(); node.status(); node.events()
+# with both addresses the answer is for exactly this connection
+peer = node.whois(("127.0.0.1", 53122), ("127.0.0.1", 8000))
+node.peers(); status = node.status(); node.events()
+[p.services for p in status.peers]       # PeerStatus.services: ports each peer published
+await node.ping("db")                    # session round trip, needs no published port
 # The event stream is bounded. An iterator that falls behind loses the oldest
 # events and gets {"kind": "lagged", "missed": n}: read node.status() then.
 await node.shutdown()
@@ -151,15 +155,28 @@ also have its router role on.
 conn = await node.dial_via("connector1", "10.20.0.5", 5432)
 socket = await node.dial_udp_via("connector1", "10.20.0.7", 9300)
 print(node.routes())     # [{"name", "via", "targets", "ports"}, ...]
+
+node.set_router(True)    # turn the router role on while running (default False)
+print(node.is_router())
 ```
 
 A routed target is an IPv4 address or a host name; a name is resolved by the
 router once and the connection uses that address. A target no route covers fails
-locally with `policy_denied`; a node whose router role is off refuses the stream. Turn the role on with `latchet set router on` (see [Settings](cli.md#settings)).
+locally with `policy_denied`; a node whose router role is off refuses the stream.
+Turn the role on at startup with `up(..., router=True)`, at runtime with
+`node.set_router(True)`, or on a CLI daemon with `latchet set router on` (see
+[Settings](cli.md#settings)). With `state_dir`, `router=True` is saved across
+restarts: a later start without `router` or with `router=False` keeps the role
+on; call `node.set_router(False)` to turn it off.
 
 ## Delegation
 
 ```python
+key = await node.mint_child_key(["agent"], 300, max_uses=1)
+if key.key_id is not None:
+    await node.revoke_child_key(key.key_id)
+
+# Token-only convenience wrapper (delegates to mint_child_key):
 token = await node.mint_join_token(["agent"], 300, max_uses=1)
 ```
 
@@ -168,7 +185,9 @@ that scope: the tags must be a non-empty subset, the lifetime is in whole second
 and may not exceed the scope, and the number of live children is bounded. The
 child is ephemeral, cannot delegate further and disappears with this node. The
 token is a credential: pass it in the child's environment or a secret store,
-never on a command line, in a log or in a commit.
+never on a command line, in a log or in a commit. `repr(key)` and `str(key)`
+redact `token`. Revoking a key blocks further joins and immediately frees its
+unused `max_children` slot without disconnecting child nodes that already joined.
 
 ## Errors
 
