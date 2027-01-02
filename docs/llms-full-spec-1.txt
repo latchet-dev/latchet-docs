@@ -1,4 +1,4 @@
-# Latchet: Protocol specification (part 1 of 3)
+# Latchet: Protocol specification (part 1 of 4)
 
 
 <!-- source: https://docs.latchet.dev/spec/README.md -->
@@ -603,7 +603,9 @@ batches, and access requests.
   server selected none and reports `version_unsupported`
   ([Protocol version](spec/compat.md)).
 * The server enforces a 10-second TLS handshake timeout. After a successful
-  `register`, the server closes any older control connection for the same NodeId.
+  `register`, the server keeps at most two control connections for the same
+  NodeId. A third one takes the place of one that has been silent for more than
+  45 seconds; if both are alive, the new one is refused with `rate_limited`.
 
 ## 2. Framing
 
@@ -739,7 +741,8 @@ uniform jitter, capped at 60 s. Backoff resets after a successful `register`.
   `false` and clears published endpoints in subsequent maps.
 * Ephemeral nodes are deleted 60 seconds after disconnect unless they
   disconnected via `pause` (which preserves membership) or `logout` (which
-  deletes immediately).
+  deletes immediately). After a server restart the grace is 120 seconds, so
+  that a node waiting out its reconnect backoff is not deleted.
 * Removed or expired nodes disappear from every peer's map, and their relay
   tickets stop renewing.
 
@@ -1059,8 +1062,9 @@ Behaviour:
   hours per node. Deduplicated calls count toward the rate limit. Excess calls
   return `rate_limited` and keep the connection open.
 * **Resource caps**: At most 16 active `pending` requests per node, 256 active
-  `pending` requests per network, and 1000 stored requests per network. When
-  the per-node or per-network pending cap is reached, new (non-deduplicated)
+  `pending` requests per network, and 1000 stored requests per network. While
+  the network has 128 or more active `pending` requests, a node that already has
+  one cannot add another. When a pending cap is reached, new (non-deduplicated)
   requests fail with `resource_limit` and keep the connection open. Decided or
   expired records beyond the per-network storage cap are pruned oldest-first.
 * **Expiry**: Undecided `pending` requests expire after 7 days (604800 seconds)
@@ -1372,7 +1376,7 @@ deterministic behaviour in both mixed-version directions:
 | `netmap_part` count / slice / total / timeout | 64 parts / 700000 bytes (933334 b64url chars) / 32 MiB / 30 s |
 | `request_access` target / reason / id / note max length | 253 / 512 / 64 / 256 bytes |
 | `request_access` rate limit | 5 per 10 minutes and 20 per 24 hours per node |
-| `request_access` caps | 16 pending per node / 256 pending per network / 1000 stored per network |
+| `request_access` caps | 16 pending per node / 256 pending per network (1 per node from 128) / 1000 stored per network |
 | `request_access` default expiry | 7 days (604800 s) |
 | `mint_child_key` rate limit | burst 256, then 1 per second |
 | `revoke_child_key` rate limit | burst 256, then 1 per second |
@@ -1848,8 +1852,8 @@ A gateway receiving an active `endpoints[]` entry ([Network map](spec/netmap.md)
 * accept connections only from source IPv4 addresses matching `allow_cidrs`
   (closing unauthorized sources immediately before reading application data);
 * forward accepted connections as `TCP_CONNECT` streams to `target` on `port`
-  without terminating TLS or modifying application bytes (capped at 256
-  concurrent connections and 50 accepts/s per entry).
+  without terminating TLS or modifying application bytes (capped at 1024
+  concurrent connections and 200 accepts/s per entry).
 
 When `expires_at` passes, the entry is omitted from compiled maps and closed by
 the gateway without rewriting the stored policy document.

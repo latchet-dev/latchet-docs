@@ -120,6 +120,9 @@ Call `node.set_power_mode(latchet::PowerMode::Background)`,
 control and data traffic until resumed (`Silent` pauses control and emits zero
 packets until switched back).
 
+On a host that reports network changes only to the application, call
+`node.network_changed()` so the node connects again at once.
+
 The SDK's structs and enums are `#[non_exhaustive]`: match with a wildcard arm.
 
 ## Routes
@@ -168,7 +171,7 @@ and `hint: String`. Match on `code` (`code.as_str()`); see
 ## Size and memory
 
 <!-- sdk-footprint:rust -->
-Measured footprint on Linux x86_64 (`v0.2.0` sizes, `v0.2.7` memory): **6.7 MiB** binary size increment by default (**3.7 MiB** after adding the settings below to `Cargo.toml`) and **4.4 MiB** idle memory increment ([size and memory table](../resource-usage.md)).
+Measured footprint on Linux x86_64 (`v0.2.0` sizes, `v0.2.8` memory): **6.7 MiB** binary size increment by default (**3.7 MiB** after adding the settings below to `Cargo.toml`) and **4.4 MiB** idle memory increment ([size and memory table](../resource-usage.md)).
 
 Cargo does not inherit `[profile.release]` from dependencies. Adding this block to your application's `Cargo.toml` brings the Linux x86_64 increment down to **3.7 MiB**:
 
